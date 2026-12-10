@@ -1,0 +1,13 @@
+# Python / virtual environments
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Datasets & external clones (re-download via setup instructions)
+data/
+
+# OS / editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
