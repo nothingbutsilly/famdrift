@@ -2,7 +2,7 @@
 
 Reproducible empirical evaluation of static Android malware family classification pipelines (starting with the `RFECV` + `ExtraTree` pipeline from **MAPFam**, Kumar et al., IEEE SIN 2021) under chronological splits, duplicate-sample leakage, and severe class imbalance using pre-extracted **KronoDroid** feature datasets.
 
-> **Safety notice:** This repository operates exclusively on pre-extracted CSV feature matrices from `aleguma/kronodroid`. No raw APK files or live malware binaries are downloaded or executed.
+> **Scope & Safety Notice:** This repository is a **pipeline-level study** evaluating static permission, intent-filter, and manifest-metadata features in KronoDroid (`aleguma/kronodroid`), **not** a test of MAPFam's API-package hypothesis (pending full feature mapping; KronoDroid does not provide live APKs). No raw APK files or live malware binaries are downloaded or executed. No experimental findings are reported yet.
 
 ## Repository Layout
 ```text
