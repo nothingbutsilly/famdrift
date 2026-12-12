@@ -1,0 +1,5 @@
+comparison,scope,acc_gap_mean,acc_gap_seed_std,acc_gap_date_ci_lo,acc_gap_date_ci_hi,kappa_gap_mean,kappa_gap_seed_std,kappa_gap_date_ci_lo,kappa_gap_date_ci_hi,mf1_gap_mean,mf1_gap_seed_std,mf1_gap_date_ci_lo,mf1_gap_date_ci_hi
+shuffled_minus_temporal,all,54.4087,3.574,46.2661,61.9465,61.3517,2.4318,50.8879,70.1096,30.5707,1.4895,27.813,40.1632
+shuffled_minus_temporal,excl_SMSreg,38.1476,3.0256,31.8936,44.2676,42.869,2.826,34.2846,51.3619,30.4662,1.6921,27.7608,40.4342
+dedup_shuffled_minus_dedup_temporal,all,15.4001,2.1089,11.7632,18.8355,19.4854,2.3041,16.4111,22.3778,16.5447,2.2986,13.783,19.0078
+dedup_shuffled_minus_dedup_temporal,excl_SMSreg,20.3909,2.6967,16.513,23.8164,21.6779,2.7035,17.8728,25.434,17.693,2.5254,14.8611,20.2785
