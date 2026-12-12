@@ -4,8 +4,8 @@ Holds every family's chronological (n_train, n_test) counts identical to the
 <=2016 train / >2016 test split and permutes only which rows of each family land
 on each side. Uses the exact same dataset cleaning, 66-family dedup (dropping
 FakeNotify <3 rows), 10 seeds [42..51], RFECV + ExtraTrees(18), Kappa, present-
-family Macro-F1, and fixed row & HighestModDate-clustered 95% CIs (B=1000) as
-scripts/run_all.py.
+family Macro-F1, and HighestModDate-clustered 95% CIs (B=1000) as scripts/run_all.py
+(row-level CIs dropped).
 
 Arms (plus excl_SMSreg sub-evaluations on the same fitted predictions):
   temporal              chronological split (67 families, 38 test families)
@@ -36,7 +36,6 @@ from run_all import (
     RESULTS_DIR,
     SEEDS,
     bootstrap_from_weights,
-    build_row_boot_weights,
     build_shared_date_cluster_mult,
     point_metrics,
 )
@@ -98,7 +97,7 @@ def main() -> None:
         # Store per-arm bootstrap replicate arrays [10 seeds x (B, 4)] for full and excl_SMSreg
         arm_names = [prefix + "temporal", prefix + "shuffled"]
         boot_store = {
-            scope: {an: {"row": [], "date": []} for an in arm_names}
+            scope: {an: {"date": []} for an in arm_names}
             for scope in ("all", "excl_SMSreg")
         }
         pts_store = {
@@ -106,11 +105,14 @@ def main() -> None:
             for scope in ("all", "excl_SMSreg")
         }
         extra_store = {
-            an: {
-                "n_train": [], "n_test": [], "n_present_fams": [], "n_unique_dates": [],
-                "n_features": [], "seen_pct": [], "acc_seen": [], "acc_unseen": [],
+            scope: {
+                an: {
+                    "n_train": [], "n_test": [], "n_present_fams": [], "n_unique_dates": [],
+                    "n_features": [], "seen_pct": [], "acc_seen": [], "acc_unseen": [],
+                }
+                for an in arm_names
             }
-            for an in arm_names
+            for scope in ("all", "excl_SMSreg")
         }
 
         for s_i, seed in enumerate(SEEDS):
@@ -145,6 +147,7 @@ def main() -> None:
                 acc_seen = 100.0 * float((yt[seen] == pred[seen]).mean()) if seen.any() else float("nan")
                 acc_unseen = 100.0 * float((yt[~seen] == pred[~seen]).mean()) if (~seen).any() else float("nan")
                 n_dates = int(data["_h_str"].iloc[te_idx].nunique())
+                n_dates_ns = int(data["_h_str"].iloc[te_idx[no_sms]].nunique())
 
                 run_rows.append({
                     "arm": an,
@@ -168,31 +171,28 @@ def main() -> None:
 
                 pts_store["all"][an].append((acc, kap, wf1, mf1))
                 pts_store["excl_SMSreg"][an].append((acc_ns, kap_ns, wf1_ns, mf1_ns))
-                extra_store[an]["n_train"].append(int(tr.sum()))
-                extra_store[an]["n_test"].append(int(te.sum()))
-                extra_store[an]["n_present_fams"].append(int(len(present)))
-                extra_store[an]["n_unique_dates"].append(n_dates)
-                extra_store[an]["n_features"].append(int(rfecv.n_features_))
-                extra_store[an]["seen_pct"].append(seen_pct)
-                extra_store[an]["acc_seen"].append(acc_seen)
-                extra_store[an]["acc_unseen"].append(acc_unseen)
+                extra_store["all"][an]["n_train"].append(int(tr.sum()))
+                extra_store["all"][an]["n_test"].append(int(te.sum()))
+                extra_store["all"][an]["n_present_fams"].append(int(len(present)))
+                extra_store["all"][an]["n_unique_dates"].append(n_dates)
+                extra_store["all"][an]["n_features"].append(int(rfecv.n_features_))
+                extra_store["all"][an]["seen_pct"].append(seen_pct)
+                extra_store["all"][an]["acc_seen"].append(acc_seen)
+                extra_store["all"][an]["acc_unseen"].append(acc_unseen)
 
-                # Row & Date-clustered bootstrap using fixed run_all.bootstrap_from_weights
-                # Use shared row seed per base_arm when test indices are identical (temporal),
-                # or per (arm, seed) for shuffled.
-                row_seed = boot_seed + (1000 if base_arm == "temporal" else 2000 + seed)
-                rbw = build_row_boot_weights(len(yt), row_seed)
+                extra_store["excl_SMSreg"][an]["n_train"].append(int(tr.sum()))
+                extra_store["excl_SMSreg"][an]["n_test"].append(int(len(yt_ns)))
+                extra_store["excl_SMSreg"][an]["n_present_fams"].append(int(len(pres_ns)))
+                extra_store["excl_SMSreg"][an]["n_unique_dates"].append(n_dates_ns)
+                extra_store["excl_SMSreg"][an]["n_features"].append(int(rfecv.n_features_))
+
+                # Date-clustered bootstrap using run_all.bootstrap_from_weights
                 dbw = shared_date_mult[:, shared_date_inv[te_idx]]
-                bo_all, _, _ = bootstrap_from_weights(yt, {"ET18": pred}, n_classes, present, rbw, train_maj)
                 dbo_all, _, _ = bootstrap_from_weights(yt, {"ET18": pred}, n_classes, present, dbw, train_maj)
-                boot_store["all"][an]["row"].append(bo_all["ET18"])
                 boot_store["all"][an]["date"].append(dbo_all["ET18"])
 
-                rbw_ns = build_row_boot_weights(len(yt_ns), row_seed + 500)
                 dbw_ns = shared_date_mult[:, shared_date_inv[te_idx[no_sms]]]
-                bo_ns, _, _ = bootstrap_from_weights(yt_ns, {"ET18": pred_ns}, n_classes, pres_ns, rbw_ns, train_maj)
                 dbo_ns, _, _ = bootstrap_from_weights(yt_ns, {"ET18": pred_ns}, n_classes, pres_ns, dbw_ns, train_maj)
-                boot_store["excl_SMSreg"][an]["row"].append(bo_ns["ET18"])
                 boot_store["excl_SMSreg"][an]["date"].append(dbo_ns["ET18"])
 
                 for fam_i in present:
@@ -217,41 +217,31 @@ def main() -> None:
         for scope in ("all", "excl_SMSreg"):
             for an in arm_names:
                 pts = pts_store[scope][an]
-                rb_avg = np.mean(boot_store[scope][an]["row"], axis=0)
                 db_avg = np.mean(boot_store[scope][an]["date"], axis=0)
-                r_lo, r_hi = np.percentile(rb_avg, 2.5, axis=0), np.percentile(rb_avg, 97.5, axis=0)
                 d_lo, d_hi = np.percentile(db_avg, 2.5, axis=0), np.percentile(db_avg, 97.5, axis=0)
-                ex = extra_store[an]
+                ex = extra_store[scope][an]
                 summary_rows.append({
                     "arm": an,
                     "scope": scope,
                     "n_train": int(round(float(np.mean(ex["n_train"])))),
                     "n_test": int(round(float(np.mean(ex["n_test"])))),
-                    "n_present_fams": int(round(float(np.mean(ex["n_present_fams"])))) - (1 if scope == "excl_SMSreg" else 0),
+                    "n_present_fams": int(round(float(np.mean(ex["n_present_fams"])))),
                     "n_unique_dates_mean": round(float(np.mean(ex["n_unique_dates"])), 1),
                     "n_features_mean": round(float(np.mean(ex["n_features"])), 2),
                     "acc_mean": round(float(np.mean([p[0] for p in pts])), 4),
                     "acc_std": round(float(np.std([p[0] for p in pts], ddof=1)), 4),
-                    "acc_row_ci_lo": round(float(r_lo[0]), 4),
-                    "acc_row_ci_hi": round(float(r_hi[0]), 4),
                     "acc_date_ci_lo": round(float(d_lo[0]), 4),
                     "acc_date_ci_hi": round(float(d_hi[0]), 4),
                     "kappa_mean": round(float(np.mean([p[1] for p in pts])), 4),
                     "kappa_std": round(float(np.std([p[1] for p in pts], ddof=1)), 4),
-                    "kappa_row_ci_lo": round(float(r_lo[1]), 4),
-                    "kappa_row_ci_hi": round(float(r_hi[1]), 4),
                     "kappa_date_ci_lo": round(float(d_lo[1]), 4),
                     "kappa_date_ci_hi": round(float(d_hi[1]), 4),
                     "wf1_mean": round(float(np.mean([p[2] for p in pts])), 4),
                     "wf1_std": round(float(np.std([p[2] for p in pts], ddof=1)), 4),
-                    "wf1_row_ci_lo": round(float(r_lo[2]), 4),
-                    "wf1_row_ci_hi": round(float(r_hi[2]), 4),
                     "wf1_date_ci_lo": round(float(d_lo[2]), 4),
                     "wf1_date_ci_hi": round(float(d_hi[2]), 4),
                     "mf1_present_mean": round(float(np.mean([p[3] for p in pts])), 4),
                     "mf1_present_std": round(float(np.std([p[3] for p in pts], ddof=1)), 4),
-                    "mf1_present_row_ci_lo": round(float(r_lo[3]), 4),
-                    "mf1_present_row_ci_hi": round(float(r_hi[3]), 4),
                     "mf1_present_date_ci_lo": round(float(d_lo[3]), 4),
                     "mf1_present_date_ci_hi": round(float(d_hi[3]), 4),
                     "seen_pct_mean": round(float(np.mean(ex["seen_pct"])), 4) if scope == "all" else np.nan,
@@ -266,9 +256,15 @@ def main() -> None:
             gap_pts = s_pts - t_pts
             gap_db = np.mean(boot_store[scope][s_name]["date"], axis=0) - np.mean(boot_store[scope][t_name]["date"], axis=0)
             g_lo, g_hi = np.percentile(gap_db, 2.5, axis=0), np.percentile(gap_db, 97.5, axis=0)
+            effect_lbl = (
+                "chronological + date-cluster effects"
+                if prefix == "dedup_"
+                else "duplicate leakage + chronological + date-cluster effects"
+            )
             gap_rows.append({
                 "comparison": f"{s_name}_minus_{t_name}",
                 "scope": scope,
+                "effect_label": effect_lbl,
                 "acc_gap_mean": round(float(gap_pts[:, 0].mean()), 4),
                 "acc_gap_seed_std": round(float(gap_pts[:, 0].std(ddof=1)), 4),
                 "acc_gap_date_ci_lo": round(float(g_lo[0]), 4),
