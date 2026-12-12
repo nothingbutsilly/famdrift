@@ -2,16 +2,19 @@
 
 Executes:
 1. Shared filtered dataset manifest & Step 0 date-cluster audit (via step0_step1_prepare logic).
-2. 5-model comparison (ET18, ET18_bal, RF100, LightGBM, XGBoost) across 3 regimes:
-   - Random 70/30 (5 seeds)
-   - Dedup Random 70/30 (5 seeds)
-   - Temporal <=2016 -> 2017, 2018, 2019-2020, 2018_excl_6_15_2018, POOLED_2017_2020, POOLED_excl
+2. 5-model comparison (ET18, ET18_bal, RF100, LightGBM, XGBoost) across 3 regimes (10 seeds [42..51]):
+   - Random 70/30
+   - Dedup Random 70/30
+   - Temporal <=2016 -> 2017, 2018, 2019-2020, 2018_excl_6_15_2018, POOLED_2017_2020,
+     POOLED_2017_2020_excl_6_15_2018, POOLED_2017_2020_excl_SMSreg
    - Plus Dedup Temporal <=2016 for ET18 decomposition completeness
 3. Metrics per (model, regime, window): accuracy, kappa, weighted-F1, macro-F1 over present
-   families, test-majority-class accuracy, row-level bootstrap 95% CIs (B=1000), and
-   HighestModDate-clustered bootstrap 95% CIs (B=1000) for all temporal windows.
+   families, test-majority-class oracle accuracy, train-majority-class baseline accuracy,
+   10-seed SD, row-level bootstrap 95% CIs (B=1000), and HighestModDate-clustered
+   bootstrap 95% CIs (B=1000) for all temporal windows.
 4. Accuracy decomposition table (s, a_s, a_u, a_u term, s*(a_s - a_u) lift, random-vs-temporal gap).
-5. Per-family recall & precision (>=30 test rows in 2017+), top-3 family shares, dedup counts.
+5. Per-family recall & precision (>=30 test rows in 2017+) with unique-vector counts,
+   per-window unique-vector counts, top-3 family shares, and dedup counts.
 6. Publication-ready PNG figures (300 DPI) + RFECV Seed 42 curves + runtime log + README_results.txt.
 
 Usage:
@@ -34,7 +37,6 @@ from sklearn.model_selection import StratifiedKFold, StratifiedShuffleSplit
 
 from run_temporal_suite import (
     GENERIC_FAMILIES,
-    SEEDS,
     apply_cutoff_filter,
     load_clean_base,
     make_dedup_dataset,
@@ -44,6 +46,7 @@ from step0_step1_prepare import load_real_malware, run_step0_date_clusters, run_
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 RESULTS_DIR = BASE_DIR / "results"
+SEEDS = list(range(42, 52))
 N_BOOT = 1000
 BOOT_SEED = 20261212
 CUTOFF_YEAR = 2016
@@ -54,7 +57,19 @@ def make_models(seed: int) -> list[tuple[str, object]]:
         ("ET18", ExtraTreesClassifier(n_estimators=18, random_state=seed, n_jobs=-1)),
         ("ET18_bal", ExtraTreesClassifier(n_estimators=18, class_weight="balanced", random_state=seed, n_jobs=-1)),
         ("RF100", RandomForestClassifier(n_estimators=100, random_state=seed, n_jobs=-1)),
-        ("LightGBM", lgb.LGBMClassifier(n_estimators=100, random_state=seed, n_jobs=-1, verbose=-1)),
+        (
+            "LightGBM",
+            lgb.LGBMClassifier(
+                n_estimators=250,
+                learning_rate=0.02,
+                num_leaves=31,
+                min_child_samples=20,
+                colsample_bytree=0.8,
+                random_state=seed,
+                n_jobs=-1,
+                verbose=-1,
+            ),
+        ),
         ("XGBoost", xgb.XGBClassifier(n_estimators=100, random_state=seed, n_jobs=-1, tree_method="hist", eval_metric="mlogloss")),
     ]
 
@@ -120,10 +135,12 @@ def bootstrap_from_weights(
     n_classes: int,
     present_labels: np.ndarray,
     boot_weights: np.ndarray,
-) -> tuple[dict[str, np.ndarray], np.ndarray]:
-    """Return (model -> (B, 4) [acc, kappa, wf1, mf1], (B,) maj_acc)."""
+    train_maj_cls: int = 0,
+) -> tuple[dict[str, np.ndarray], np.ndarray, np.ndarray]:
+    """Return (model -> (B, 4) [acc, kappa, wf1, mf1], (B,) test_maj_acc, (B,) train_maj_acc)."""
     n_boot = boot_weights.shape[0]
-    maj_arr = np.empty(n_boot, dtype=float)
+    test_maj_arr = np.empty(n_boot, dtype=float)
+    train_maj_arr = np.empty(n_boot, dtype=float)
     out = {m: np.empty((n_boot, 4), dtype=float) for m in preds_by_model}
     pairs = {m: y_true * n_classes + yp for m, yp in preds_by_model.items()}
     cc = n_classes * n_classes
@@ -132,7 +149,8 @@ def bootstrap_from_weights(
         w = boot_weights[b]
         w_sum = float(w.sum())
         true_counts = np.bincount(y_true, weights=w, minlength=n_classes)
-        maj_arr[b] = 100.0 * float(true_counts.max() / w_sum)
+        test_maj_arr[b] = 100.0 * float(true_counts.max() / w_sum)
+        train_maj_arr[b] = 100.0 * float(true_counts[train_maj_cls] / w_sum)
         for m, p_idx in pairs.items():
             cm = np.bincount(p_idx, weights=w, minlength=cc).reshape(n_classes, n_classes)
             acc, kap, wf1, mf1, _ = cm_metrics(cm, present_labels)
@@ -140,7 +158,7 @@ def bootstrap_from_weights(
             out[m][b, 1] = kap
             out[m][b, 2] = wf1
             out[m][b, 3] = mf1
-    return out, maj_arr
+    return out, test_maj_arr, train_maj_arr
 
 
 def seen_unseen_decomposition(
@@ -187,10 +205,18 @@ def main() -> None:
         "=== RUN_ALL REPRODUCIBILITY & TIMING LOG ===",
         f"Environment: numpy={np.__version__}, pandas={pd.__version__}, scikit-learn={sklearn.__version__}, "
         f"lightgbm={lgb.__version__}, xgboost={xgb.__version__}",
-        f"Seeds: {SEEDS}, Bootstrap B={N_BOOT} (seed={BOOT_SEED}), Cutoff={CUTOFF_YEAR}",
+        f"Seeds: {SEEDS} (n=10), Bootstrap B={N_BOOT} (seed={BOOT_SEED}), Cutoff={CUTOFF_YEAR}",
         "Deviations logged: RFECV uses step=5, cv=3, RandomForest(n_estimators=50); "
-        "dedup collapses identical (172-vec, MalFamily) keeping earliest HighestModDate and drops FakeNotify (<3 rows); "
-        "RF/LightGBM/XGBoost run at default n_estimators=100 (tree_method='hist' for XGBoost); LightGBM collapsed at defaults.",
+        "dedup collapses identical (172-vec, MalFamily) keeping earliest HighestModDate and drops FakeNotify (<3 rows) -> 66 families; "
+        "RF100 and XGBoost run at default n_estimators=100 (tree_method='hist' for XGBoost). "
+        "LightGBM default (lr=0.1, num_leaves=31, min_child_samples=20) collapsed on 67 imbalanced classes "
+        "(seed-42 Random 70/30 train acc=29.35%, test acc=29.25%, emitting repeated "
+        "'[LightGBM] [Warning] No further splits with positive gain, best gain: -inf' and "
+        "'[LightGBM] [Warning] Stopped training because there are no more leaves that meet the split requirements'). "
+        "Train-only 3-fold CV on <=2016 training set (172 features) compared: "
+        "lr=0.01/ne=100 (80.10%), lr=0.01/ne=300 (82.44%), lr=0.02/ne=200/mc=10 (82.67%), "
+        "lr=0.02/ne=200/nl=63 (83.05%), and lr=0.02/ne=250/nl=31/mc=20/colsample_bytree=0.8 (83.06%). "
+        "Selected lr=0.02, n_estimators=250, num_leaves=31, min_child_samples=20, colsample_bytree=0.8.",
         "",
     ]
 
@@ -241,29 +267,49 @@ def main() -> None:
     n_classes_dedup = len(kept_fams_dedup)
     fam_to_idx_dedup = {f: i for i, f in enumerate(kept_fams_dedup)}
 
-    # --- Top-3 Family Share CSV ---
+    # --- Top-3 Family Share & Per-Window Unique-Vector Summary CSV ---
     sss42 = StratifiedShuffleSplit(n_splits=1, test_size=0.30, random_state=42)
-    _, te42 = next(sss42.split(df_shared[feature_cols], df_shared["MalFamily"]))
+    tr42, te42 = next(sss42.split(df_shared[feature_cols], df_shared["MalFamily"]))
     sss42_d = StratifiedShuffleSplit(n_splits=1, test_size=0.30, random_state=42)
-    _, te42_d = next(sss42_d.split(df_dedup[feature_cols], df_dedup["MalFamily"]))
+    tr42_d, te42_d = next(sss42_d.split(df_dedup[feature_cols], df_dedup["MalFamily"]))
     te_df_base = df_shared[df_shared["_h_year"] > CUTOFF_YEAR]
+    tr_df_base = df_shared[df_shared["_h_year"] <= CUTOFF_YEAR]
+
+    def vec_label_pairs(df_sub: pd.DataFrame) -> tuple[list[bytes], set[bytes], set[tuple[bytes, str]]]:
+        ks = row_bytes_keys(df_sub[feature_cols].to_numpy(dtype=np.float32))
+        pairs = set(zip(ks, df_sub["MalFamily"].tolist()))
+        return ks, set(ks), pairs
+
+    _, _, tr_t_pairs = vec_label_pairs(tr_df_base)
+    _, _, tr_r42_pairs = vec_label_pairs(df_shared.iloc[tr42])
+    _, _, tr_dr42_pairs = vec_label_pairs(df_dedup.iloc[tr42_d])
 
     top3_windows = [
-        ("train_le2016", df_shared[df_shared["_h_year"] <= CUTOFF_YEAR]),
-        ("random_30pct_seed42", df_shared.iloc[te42]),
-        ("dedup_random_30pct_seed42", df_dedup.iloc[te42_d]),
-        ("temporal_2017", te_df_base[te_df_base["_h_window"] == "2017"]),
-        ("temporal_2018", te_df_base[te_df_base["_h_window"] == "2018"]),
-        ("temporal_2018_excl_6_15_2018", te_df_base[(te_df_base["_h_window"] == "2018") & (te_df_base["_h_str"] != "6/15/2018")]),
-        ("temporal_2019_2020", te_df_base[te_df_base["_h_window"] == "2019-2020"]),
-        ("temporal_POOLED_2017_2020", te_df_base),
-        ("temporal_POOLED_excl_6_15_2018", te_df_base[te_df_base["_h_str"] != "6/15/2018"]),
+        ("train_le2016", tr_df_base, tr_t_pairs),
+        ("random_30pct_seed42", df_shared.iloc[te42], tr_r42_pairs),
+        ("dedup_random_30pct_seed42", df_dedup.iloc[te42_d], tr_dr42_pairs),
+        ("temporal_2017", te_df_base[te_df_base["_h_window"] == "2017"], tr_t_pairs),
+        ("temporal_2018", te_df_base[te_df_base["_h_window"] == "2018"], tr_t_pairs),
+        ("temporal_2018_excl_6_15_2018", te_df_base[(te_df_base["_h_window"] == "2018") & (te_df_base["_h_str"] != "6/15/2018")], tr_t_pairs),
+        ("temporal_2019_2020", te_df_base[te_df_base["_h_window"] == "2019-2020"], tr_t_pairs),
+        ("temporal_POOLED_2017_2020", te_df_base, tr_t_pairs),
+        ("temporal_POOLED_excl_6_15_2018", te_df_base[te_df_base["_h_str"] != "6/15/2018"], tr_t_pairs),
+        ("temporal_POOLED_excl_SMSreg", te_df_base[te_df_base["MalFamily"] != "SMSreg"], tr_t_pairs),
     ]
     top3_records = []
-    for wname, wdf in top3_windows:
+    for wname, wdf, ref_tr_pairs in top3_windows:
         vc = wdf["MalFamily"].value_counts()
         n_w = len(wdf)
-        rec = {"window": wname, "n_rows": n_w, "n_families": int(wdf["MalFamily"].nunique())}
+        _, u_vecs, u_pairs = vec_label_pairs(wdf)
+        novel_pairs = 0 if wname == "train_le2016" else len(u_pairs - ref_tr_pairs)
+        rec = {
+            "window": wname,
+            "n_rows": n_w,
+            "n_families": int(wdf["MalFamily"].nunique()),
+            "n_unique_172_vecs": len(u_vecs),
+            "n_unique_vec_label_pairs": len(u_pairs),
+            "n_novel_vec_label_vs_train": novel_pairs,
+        }
         for rank in range(3):
             if rank < len(vc):
                 rec[f"top{rank+1}_family"] = vc.index[rank]
@@ -290,6 +336,7 @@ def main() -> None:
     te_df = df_t[df_t["_h_year"] > CUTOFF_YEAR]
     X_tr_t = tr_df[feature_cols].to_numpy(dtype=np.float32)
     y_tr_t = tr_df["_y"].to_numpy(dtype=np.int32)
+    train_maj_cls_t = int(np.bincount(y_tr_t, minlength=n_classes).argmax())
 
     temp_windows = [
         ("2017", te_df[te_df["_h_window"] == "2017"]),
@@ -298,6 +345,7 @@ def main() -> None:
         ("2018_excl_6_15_2018", te_df[(te_df["_h_window"] == "2018") & (te_df["_h_str"] != "6/15/2018")]),
         ("POOLED_2017_2020", te_df),
         ("POOLED_2017_2020_excl_6_15_2018", te_df[te_df["_h_str"] != "6/15/2018"]),
+        ("POOLED_2017_2020_excl_SMSreg", te_df[te_df["MalFamily"] != "SMSreg"]),
     ]
 
     win_preds_t = {wn: {m: [] for m in model_names} for wn, _ in temp_windows}
@@ -306,6 +354,7 @@ def main() -> None:
     win_X_t = {wn: wdf[feature_cols].to_numpy(dtype=np.float32) for wn, wdf in temp_windows}
     win_present_t = {wn: np.unique(win_ytrue_t[wn]).astype(np.int32) for wn, _ in temp_windows}
 
+    temp_train_accs = {m: [] for m in model_names}
     temp_recalls = {m: np.zeros((len(SEEDS), n_classes), dtype=float) for m in model_names}
     temp_precs = {m: np.zeros((len(SEEDS), n_classes), dtype=float) for m in model_names}
     et18_decomp_temp: dict[str, list[dict[str, float]]] = {wn: [] for wn, _ in temp_windows}
@@ -319,6 +368,7 @@ def main() -> None:
         fitted = []
         for mname, clf in make_models(seed):
             clf.fit(X_tr_sel, y_tr_t)
+            temp_train_accs[mname].append(100.0 * float((clf.predict(X_tr_sel) == y_tr_t).mean()))
             fitted.append((mname, clf))
         for wn, _ in temp_windows:
             Xw = win_X_t[wn]
@@ -344,20 +394,27 @@ def main() -> None:
         row_bw = build_row_boot_weights(n_w, BOOT_SEED + sum(ord(c) for c in wn))
         date_bw, n_dates_w = build_date_cluster_boot_weights(win_dates_t[wn], BOOT_SEED + 777 + sum(ord(c) for c in wn))
 
-        # Majority baseline
+        # Majority baselines (test-majority oracle & train-majority baseline)
         maj_pt = 100.0 * float(np.bincount(yw, minlength=n_classes).max() / n_w)
-        _, maj_row_b = bootstrap_from_weights(yw, {"ET18": win_preds_t[wn]["ET18"][0]}, n_classes, pres, row_bw)
-        _, maj_date_b = bootstrap_from_weights(yw, {"ET18": win_preds_t[wn]["ET18"][0]}, n_classes, pres, date_bw)
+        tr_maj_pt = 100.0 * float((yw == train_maj_cls_t).mean())
+        _, maj_row_b, tr_maj_row_b = bootstrap_from_weights(
+            yw, {"ET18": win_preds_t[wn]["ET18"][0]}, n_classes, pres, row_bw, train_maj_cls=train_maj_cls_t
+        )
+        _, maj_date_b, tr_maj_date_b = bootstrap_from_weights(
+            yw, {"ET18": win_preds_t[wn]["ET18"][0]}, n_classes, pres, date_bw, train_maj_cls=train_maj_cls_t
+        )
         maj_r_lo, maj_r_hi = np.percentile(maj_row_b, [2.5, 97.5])
         maj_d_lo, maj_d_hi = np.percentile(maj_date_b, [2.5, 97.5])
+        tr_maj_r_lo, tr_maj_r_hi = np.percentile(tr_maj_row_b, [2.5, 97.5])
+        tr_maj_d_lo, tr_maj_d_hi = np.percentile(tr_maj_date_b, [2.5, 97.5])
 
         for mname in model_names:
             pts = [point_metrics(yw, yp, n_classes, pres) for yp in win_preds_t[wn][mname]]
             row_b_sum = np.zeros((N_BOOT, 4), dtype=float)
             date_b_sum = np.zeros((N_BOOT, 4), dtype=float)
             for s_i in range(len(SEEDS)):
-                rb, _ = bootstrap_from_weights(yw, {mname: win_preds_t[wn][mname][s_i]}, n_classes, pres, row_bw)
-                db, _ = bootstrap_from_weights(yw, {mname: win_preds_t[wn][mname][s_i]}, n_classes, pres, date_bw)
+                rb, _, _ = bootstrap_from_weights(yw, {mname: win_preds_t[wn][mname][s_i]}, n_classes, pres, row_bw, train_maj_cls_t)
+                db, _, _ = bootstrap_from_weights(yw, {mname: win_preds_t[wn][mname][s_i]}, n_classes, pres, date_bw, train_maj_cls_t)
                 row_b_sum += rb[mname]
                 date_b_sum += db[mname]
             row_b_mean = row_b_sum / len(SEEDS)
@@ -403,6 +460,11 @@ def main() -> None:
                 "test_maj_row_ci_hi": round(float(maj_r_hi), 4),
                 "test_maj_date_ci_lo": round(float(maj_d_lo), 4),
                 "test_maj_date_ci_hi": round(float(maj_d_hi), 4),
+                "train_maj_acc": round(tr_maj_pt, 4),
+                "train_maj_row_ci_lo": round(float(tr_maj_r_lo), 4),
+                "train_maj_row_ci_hi": round(float(tr_maj_r_hi), 4),
+                "train_maj_date_ci_lo": round(float(tr_maj_d_lo), 4),
+                "train_maj_date_ci_hi": round(float(tr_maj_d_hi), 4),
             })
 
         # ET18 decomposition row
@@ -419,7 +481,10 @@ def main() -> None:
             "term_seen_lift_pct": round(float(np.mean([d["term_seen_lift_pct"] for d in dl])), 4),
         })
 
-    log_lines.append(f"[Step 2] Temporal <=2016 (5 seeds x 5 models + row & date-cluster bootstrap): {time.perf_counter() - t_step:.2f}s")
+    log_lines.append(f"[Step 2] Temporal <=2016 (10 seeds x 5 models + row & date-cluster bootstrap): {time.perf_counter() - t_step:.2f}s")
+    log_lines.append("  Train accuracies (%, mean +/- std): " + " | ".join(
+        f"{m}={np.mean(temp_train_accs[m]):.2f}+/-{np.std(temp_train_accs[m], ddof=1):.2f}" for m in model_names
+    ))
 
     # --- STEP 3: RANDOM 70/30 FULL ---
     t_step = time.perf_counter()
@@ -430,10 +495,13 @@ def main() -> None:
 
     rand_pts = {m: [] for m in model_names}
     rand_matched_pts = {m: [] for m in model_names}
+    rand_train_accs = {m: [] for m in model_names}
     rand_maj_pts: list[float] = []
+    rand_train_maj_pts: list[float] = []
     rand_boot_all = {m: [] for m in model_names}
     rand_boot_m38 = {m: [] for m in model_names}
     rand_maj_boot: list[np.ndarray] = []
+    rand_train_maj_boot: list[np.ndarray] = []
     rand_recalls = {m: np.zeros((len(SEEDS), n_classes), dtype=float) for m in model_names}
     rand_precs = {m: np.zeros((len(SEEDS), n_classes), dtype=float) for m in model_names}
     et18_decomp_rand: list[dict[str, float]] = []
@@ -443,6 +511,7 @@ def main() -> None:
         tr_idx, te_idx = next(sss.split(X_all, y_all))
         X_tr, X_te = X_all[tr_idx], X_all[te_idx]
         y_tr, y_te = y_all[tr_idx], y_all[te_idx]
+        train_maj_cls_r = int(np.bincount(y_tr, minlength=n_classes).argmax())
 
         rfecv = fit_rfecv_only(X_tr, y_tr, seed)
         sel = rfecv.support_
@@ -453,6 +522,7 @@ def main() -> None:
         preds = {}
         for mname, clf in make_models(seed):
             clf.fit(X_tr_sel, y_tr)
+            rand_train_accs[mname].append(100.0 * float((clf.predict(X_tr_sel) == y_tr).mean()))
             yp = clf.predict(X_te_sel).astype(np.int32)
             preds[mname] = yp
             rand_pts[mname].append(point_metrics(y_te, yp, n_classes, all_labels))
@@ -460,6 +530,7 @@ def main() -> None:
             rand_matched_pts[mname].append(mf1_m38)
             if mname == "ET18":
                 rand_maj_pts.append(rand_pts[mname][-1][4])
+                rand_train_maj_pts.append(100.0 * float((y_te == train_maj_cls_r).mean()))
                 et18_decomp_rand.append(seen_unseen_decomposition(X_tr, X_te, y_te, yp))
 
             cm_s = np.bincount(y_te * n_classes + yp, minlength=n_classes * n_classes).reshape(n_classes, n_classes)
@@ -470,15 +541,18 @@ def main() -> None:
             rand_precs[mname][s_i] = np.divide(tp, sup_p, out=np.zeros_like(tp), where=sup_p > 0) * 100.0
 
         bw = build_row_boot_weights(len(y_te), BOOT_SEED + seed)
-        bo, mb = bootstrap_from_weights(y_te, preds, n_classes, all_labels, bw)
-        bm38, _ = bootstrap_from_weights(y_te, preds, n_classes, matched38_labels, bw)
+        bo, mb, tr_mb = bootstrap_from_weights(y_te, preds, n_classes, all_labels, bw, train_maj_cls_r)
+        bm38, _, _ = bootstrap_from_weights(y_te, preds, n_classes, matched38_labels, bw, train_maj_cls_r)
         rand_maj_boot.append(mb)
+        rand_train_maj_boot.append(tr_mb)
         for mname in model_names:
             rand_boot_all[mname].append(bo[mname])
             rand_boot_m38[mname].append(bm38[mname][:, 3])
 
     maj_r_mean = np.mean(rand_maj_boot, axis=0)
     maj_r_lo, maj_r_hi = np.percentile(maj_r_mean, [2.5, 97.5])
+    tr_maj_r_mean = np.mean(rand_train_maj_boot, axis=0)
+    tr_maj_r_lo, tr_maj_r_hi = np.percentile(tr_maj_r_mean, [2.5, 97.5])
     for mname in model_names:
         b_avg = np.mean(rand_boot_all[mname], axis=0)
         r_lo = np.percentile(b_avg, 2.5, axis=0)
@@ -520,6 +594,11 @@ def main() -> None:
             "test_maj_row_ci_hi": round(float(maj_r_hi), 4),
             "test_maj_date_ci_lo": np.nan,
             "test_maj_date_ci_hi": np.nan,
+            "train_maj_acc": round(float(np.mean(rand_train_maj_pts)), 4),
+            "train_maj_row_ci_lo": round(float(tr_maj_r_lo), 4),
+            "train_maj_row_ci_hi": round(float(tr_maj_r_hi), 4),
+            "train_maj_date_ci_lo": np.nan,
+            "train_maj_date_ci_hi": np.nan,
         })
         # Also record matched-38 macro-F1 row
         bm_avg = np.mean(rand_boot_m38[mname], axis=0)
@@ -540,6 +619,7 @@ def main() -> None:
             "mf1_present_row_ci_hi": round(float(m_hi), 4),
             "mf1_present_date_ci_lo": np.nan, "mf1_present_date_ci_hi": np.nan,
             "test_maj_acc": np.nan, "test_maj_row_ci_lo": np.nan, "test_maj_row_ci_hi": np.nan, "test_maj_date_ci_lo": np.nan, "test_maj_date_ci_hi": np.nan,
+            "train_maj_acc": np.nan, "train_maj_row_ci_lo": np.nan, "train_maj_row_ci_hi": np.nan, "train_maj_date_ci_lo": np.nan, "train_maj_date_ci_hi": np.nan,
         })
 
     decomp_records.append({
@@ -553,7 +633,10 @@ def main() -> None:
         "term_au_pct": round(float(np.mean([d["term_au_pct"] for d in et18_decomp_rand])), 4),
         "term_seen_lift_pct": round(float(np.mean([d["term_seen_lift_pct"] for d in et18_decomp_rand])), 4),
     })
-    log_lines.append(f"[Step 3] Random 70/30 (5 seeds x 5 models + bootstrap): {time.perf_counter() - t_step:.2f}s")
+    log_lines.append(f"[Step 3] Random 70/30 (10 seeds x 5 models + bootstrap): {time.perf_counter() - t_step:.2f}s")
+    log_lines.append("  Train accuracies (%, mean +/- std): " + " | ".join(
+        f"{m}={np.mean(rand_train_accs[m]):.2f}+/-{np.std(rand_train_accs[m], ddof=1):.2f}" for m in model_names
+    ))
 
     # --- STEP 4: DEDUP RANDOM 70/30 (+ Dedup Temporal ET18 for decomposition completeness) ---
     t_step = time.perf_counter()
@@ -562,9 +645,12 @@ def main() -> None:
     all_labels_d = np.arange(n_classes_dedup, dtype=np.int32)
 
     dr_pts = {m: [] for m in model_names}
+    dr_train_accs = {m: [] for m in model_names}
     dr_maj_pts: list[float] = []
+    dr_train_maj_pts: list[float] = []
     dr_boot = {m: [] for m in model_names}
     dr_maj_boot: list[np.ndarray] = []
+    dr_train_maj_boot: list[np.ndarray] = []
     et18_decomp_dedup_rand: list[dict[str, float]] = []
 
     for seed in SEEDS:
@@ -572,6 +658,7 @@ def main() -> None:
         tr_idx, te_idx = next(sss.split(X_d, y_d))
         X_tr, X_te = X_d[tr_idx], X_d[te_idx]
         y_tr, y_te = y_d[tr_idx], y_d[te_idx]
+        train_maj_cls_d = int(np.bincount(y_tr, minlength=n_classes_dedup).argmax())
 
         rfecv = fit_rfecv_only(X_tr, y_tr, seed)
         sel = rfecv.support_
@@ -580,20 +667,24 @@ def main() -> None:
         preds = {}
         for mname, clf in make_models(seed):
             clf.fit(X_tr_sel, y_tr)
+            dr_train_accs[mname].append(100.0 * float((clf.predict(X_tr_sel) == y_tr).mean()))
             yp = clf.predict(X_te_sel).astype(np.int32)
             preds[mname] = yp
             dr_pts[mname].append(point_metrics(y_te, yp, n_classes_dedup, all_labels_d))
             if mname == "ET18":
                 dr_maj_pts.append(dr_pts[mname][-1][4])
+                dr_train_maj_pts.append(100.0 * float((y_te == train_maj_cls_d).mean()))
                 et18_decomp_dedup_rand.append(seen_unseen_decomposition(X_tr, X_te, y_te, yp))
 
         bw = build_row_boot_weights(len(y_te), BOOT_SEED + 100 + seed)
-        bo, mb = bootstrap_from_weights(y_te, preds, n_classes_dedup, all_labels_d, bw)
+        bo, mb, tr_mb = bootstrap_from_weights(y_te, preds, n_classes_dedup, all_labels_d, bw, train_maj_cls_d)
         dr_maj_boot.append(mb)
+        dr_train_maj_boot.append(tr_mb)
         for mname in model_names:
             dr_boot[mname].append(bo[mname])
 
     maj_dr_lo, maj_dr_hi = np.percentile(np.mean(dr_maj_boot, axis=0), [2.5, 97.5])
+    tr_maj_dr_lo, tr_maj_dr_hi = np.percentile(np.mean(dr_train_maj_boot, axis=0), [2.5, 97.5])
     for mname in model_names:
         b_avg = np.mean(dr_boot[mname], axis=0)
         r_lo = np.percentile(b_avg, 2.5, axis=0)
@@ -630,6 +721,10 @@ def main() -> None:
             "test_maj_row_ci_lo": round(float(maj_dr_lo), 4),
             "test_maj_row_ci_hi": round(float(maj_dr_hi), 4),
             "test_maj_date_ci_lo": np.nan, "test_maj_date_ci_hi": np.nan,
+            "train_maj_acc": round(float(np.mean(dr_train_maj_pts)), 4),
+            "train_maj_row_ci_lo": round(float(tr_maj_dr_lo), 4),
+            "train_maj_row_ci_hi": round(float(tr_maj_dr_hi), 4),
+            "train_maj_date_ci_lo": np.nan, "train_maj_date_ci_hi": np.nan,
         })
 
     decomp_records.append({
@@ -644,7 +739,7 @@ def main() -> None:
         "term_seen_lift_pct": round(float(np.mean([d["term_seen_lift_pct"] for d in et18_decomp_dedup_rand])), 4),
     })
 
-    # Also run Dedup Temporal ET18 (5 seeds) for complete decomposition comparison
+    # Also run Dedup Temporal ET18 (10 seeds) for complete decomposition comparison
     tr_dd = df_dedup[df_dedup["_h_year"] <= CUTOFF_YEAR]
     te_dd = df_dedup[df_dedup["_h_year"] > CUTOFF_YEAR]
     X_tr_dd = tr_dd[feature_cols].to_numpy(dtype=np.float32)
@@ -670,7 +765,10 @@ def main() -> None:
         "term_au_pct": round(float(np.mean([d["term_au_pct"] for d in et18_decomp_dedup_temp])), 4),
         "term_seen_lift_pct": round(float(np.mean([d["term_seen_lift_pct"] for d in et18_decomp_dedup_temp])), 4),
     })
-    log_lines.append(f"[Step 4] Dedup Random + Dedup Temporal ET18 decomposition: {time.perf_counter() - t_step:.2f}s")
+    log_lines.append(f"[Step 4] Dedup Random (10 seeds x 5 models) + Dedup Temporal ET18: {time.perf_counter() - t_step:.2f}s")
+    log_lines.append("  Train accuracies (%, mean +/- std): " + " | ".join(
+        f"{m}={np.mean(dr_train_accs[m]):.2f}+/-{np.std(dr_train_accs[m], ddof=1):.2f}" for m in model_names
+    ))
 
     # --- STEP 5: Save CSVs ---
     metrics_df = pd.DataFrame(metrics_records)
@@ -683,18 +781,47 @@ def main() -> None:
     decomp_df["gap_from_seen_lift_pct"] = (rand_row["term_seen_lift_pct"] - decomp_df["term_seen_lift_pct"]).round(4)
     decomp_df.to_csv(RESULTS_DIR / "decomposition_et18.csv", index=False)
 
-    # Per-family recall & precision (>=30 test rows in 2017+)
-    sss42_counts = df_shared.iloc[te42]["MalFamily"].value_counts()
+    # Per-family recall & precision (>=30 test rows in 2017+) with unique-vector counts
+    tr_keys_t = row_bytes_keys(X_tr_t)
+    te_keys_t = row_bytes_keys(win_X_t["POOLED_2017_2020"])
+    rand_te42_df = df_shared.iloc[te42]
+    rand_te42_keys = row_bytes_keys(rand_te42_df[feature_cols].to_numpy(dtype=np.float32))
+    tr_fams_list = tr_df["MalFamily"].tolist()
+    te_fams_list = te_df["MalFamily"].tolist()
+    r42_fams_list = rand_te42_df["MalFamily"].tolist()
+
+    key_to_tr_fams: dict[bytes, set[str]] = {}
+    fam_tr_uvecs: dict[str, set[bytes]] = {}
+    for k, f in zip(tr_keys_t, tr_fams_list):
+        key_to_tr_fams.setdefault(k, set()).add(f)
+        fam_tr_uvecs.setdefault(f, set()).add(k)
+    fam_te_uvecs: dict[str, set[bytes]] = {}
+    for k, f in zip(te_keys_t, te_fams_list):
+        fam_te_uvecs.setdefault(f, set()).add(k)
+    fam_r42_uvecs: dict[str, set[bytes]] = {}
+    for k, f in zip(rand_te42_keys, r42_fams_list):
+        fam_r42_uvecs.setdefault(f, set()).add(k)
+
+    sss42_counts = rand_te42_df["MalFamily"].value_counts()
     fams_ge30 = sorted([f for f, c in vc_te_b.items() if int(c) >= 30], key=lambda f: -int(vc_te_b[f]))
     pf_records = []
     for fam in fams_ge30:
         fi = fam_to_idx[fam]
+        tr_uv = fam_tr_uvecs.get(fam, set())
+        te_uv = fam_te_uvecs.get(fam, set())
+        novel_uv = te_uv - tr_uv
+        other_tr_uv = {k for k in te_uv if any(of != fam for of in key_to_tr_fams.get(k, set()))}
         rec = {
             "family": fam,
             "is_generic": fam in GENERIC_FAMILIES,
             "train_le2016_n": int(vc_tr_b.get(fam, 0)),
+            "train_le2016_unique_vecs": len(tr_uv),
             "test_2017plus_n": int(vc_te_b.get(fam, 0)),
+            "test_2017plus_unique_vecs": len(te_uv),
+            "test_2017plus_novel_vecs_not_in_same_fam_train": len(novel_uv),
+            "test_2017plus_vecs_in_other_train_fams": len(other_tr_uv),
             "random_test_n_seed42": int(sss42_counts.get(fam, 0)),
+            "random_test_unique_vecs_seed42": len(fam_r42_uvecs.get(fam, set())),
         }
         for mname in model_names:
             rec[f"temp_recall_mean_{mname}"] = round(float(temp_recalls[mname][:, fi].mean()), 2)
@@ -743,10 +870,11 @@ def make_figures(metrics_df: pd.DataFrame, decomp_df: pd.DataFrame, curves_df: p
         ("temporal_le2016", "2018", "2018"),
         ("temporal_le2016", "2019-2020", "2019–2020"),
         ("temporal_le2016", "POOLED_2017_2020", "Pooled\n2017–20"),
+        ("temporal_le2016", "POOLED_2017_2020_excl_SMSreg", "Pooled excl.\nSMSreg"),
     ]
 
     # Fig 1: Accuracy by window with row CIs (+ date-clustered CIs for temporal)
-    fig, ax = plt.subplots(figsize=(10.5, 5.2))
+    fig, ax = plt.subplots(figsize=(11.5, 5.4))
     x = np.arange(len(win_order))
     width = 0.15
     for idx_m, m in enumerate(models_plot):
@@ -762,19 +890,21 @@ def make_figures(metrics_df: pd.DataFrame, decomp_df: pd.DataFrame, curves_df: p
         offset = (idx_m - 2) * width
         ax.bar(x + offset, ys, width, label=m, color=colors[m], alpha=0.88, yerr=[err_lo, err_hi], capsize=2.5, error_kw={"lw": 1.0})
 
-    # Plot test-majority-class baseline markers
-    maj_vals = []
+    # Plot test-majority oracle AND train-majority baseline markers
+    test_maj_vals, train_maj_vals = [], []
     for reg, win, _ in win_order:
         sub = metrics_df[(metrics_df["regime"] == reg) & (metrics_df["window"] == win) & (metrics_df["model"] == "ET18")]
-        maj_vals.append(sub.iloc[0]["test_maj_acc"])
-    ax.plot(x, maj_vals, "k--o", linewidth=1.4, markersize=5, label="Test-majority-class baseline")
+        test_maj_vals.append(sub.iloc[0]["test_maj_acc"])
+        train_maj_vals.append(sub.iloc[0]["train_maj_acc"])
+    ax.plot(x, test_maj_vals, "k--o", linewidth=1.4, markersize=5, label="Test-majority oracle")
+    ax.plot(x, train_maj_vals, color="#444444", linestyle=":", marker="s", linewidth=1.6, markersize=5, label="Train-majority baseline")
 
     ax.set_xticks(x)
     ax.set_xticklabels([lbl for _, _, lbl in win_order])
     ax.set_ylabel("Accuracy (%)")
     ax.set_ylim(0, 100)
-    ax.set_title("Accuracy by Regime & Temporal Window (95% CI: Date-Clustered for Temporal, Row-Bootstrap for Random)")
-    ax.legend(ncol=3, frameon=True, fontsize=8.5)
+    ax.set_title("Accuracy by Regime & Temporal Window (10 Seeds; 95% CI: Date-Clustered for Temporal, Row-Bootstrap for Random)")
+    ax.legend(ncol=4, frameon=True, fontsize=8.2)
     ax.grid(axis="y", linestyle=":", alpha=0.5)
     fig.tight_layout()
     fig.savefig(RESULTS_DIR / "fig_accuracy_by_window.png", dpi=300)
@@ -788,8 +918,9 @@ def make_figures(metrics_df: pd.DataFrame, decomp_df: pd.DataFrame, curves_df: p
         ("temporal_le2016", "2018", "2018\n(36 Fams)"),
         ("temporal_le2016", "2019-2020", "2019–2020\n(14 Fams)"),
         ("temporal_le2016", "POOLED_2017_2020", "Pooled 2017–20\n(38 Fams)"),
+        ("temporal_le2016", "POOLED_2017_2020_excl_SMSreg", "Pooled excl. SMSreg\n(37 Fams)"),
     ]
-    fig, ax = plt.subplots(figsize=(10.5, 5.2))
+    fig, ax = plt.subplots(figsize=(11.5, 5.4))
     x = np.arange(len(win_order_mf1))
     for idx_m, m in enumerate(models_plot):
         ys, err_lo, err_hi = [], [], []
@@ -808,14 +939,14 @@ def make_figures(metrics_df: pd.DataFrame, decomp_df: pd.DataFrame, curves_df: p
     ax.set_xticklabels([lbl for _, _, lbl in win_order_mf1])
     ax.set_ylabel("Macro-F1 over Present Families (%)")
     ax.set_ylim(0, 85)
-    ax.set_title("Macro-F1 by Regime & Window (Matched 38-Family Random vs. Temporal Present Families)")
+    ax.set_title("Macro-F1 by Regime & Window (10 Seeds; Matched 38-Family Random vs. Temporal Present Families)")
     ax.legend(ncol=3, frameon=True, fontsize=8.5)
     ax.grid(axis="y", linestyle=":", alpha=0.5)
     fig.tight_layout()
     fig.savefig(RESULTS_DIR / "fig_macro_f1_by_window.png", dpi=300)
     plt.close(fig)
 
-    # Fig 3: ET18 Accuracy Decomposition (a_u + s*(a_s - a_u))
+    # Fig 3: ET18 Accuracy Decomposition (a_u + s*(a_s - a_u)), hatching negative loss cleanly
     dec_order = [
         ("random_70_30", "all_67_families", "Random\n70/30"),
         ("dedup_random_70_30", "all_66_families", "Dedup\nRandom"),
@@ -824,9 +955,10 @@ def make_figures(metrics_df: pd.DataFrame, decomp_df: pd.DataFrame, curves_df: p
         ("temporal_le2016", "2018_excl_6_15_2018", "2018 excl.\n6/15/18"),
         ("temporal_le2016", "2019-2020", "2019–2020"),
         ("temporal_le2016", "POOLED_2017_2020", "Pooled\n2017–20"),
+        ("temporal_le2016", "POOLED_2017_2020_excl_SMSreg", "Pooled excl.\nSMSreg"),
         ("dedup_temporal_le2016", "POOLED_2017_2020", "Dedup\nTemporal"),
     ]
-    fig, ax = plt.subplots(figsize=(10.5, 5.0))
+    fig, ax = plt.subplots(figsize=(11.5, 5.2))
     xd = np.arange(len(dec_order))
     au_vals, lift_vals, s_labels = [], [], []
     for reg, win, _ in dec_order:
@@ -837,19 +969,36 @@ def make_figures(metrics_df: pd.DataFrame, decomp_df: pd.DataFrame, curves_df: p
 
     au_arr = np.array(au_vals)
     lift_arr = np.array(lift_vals)
+    pos_lift = np.where(lift_arr >= 0, lift_arr, 0.0)
+    neg_lift = np.where(lift_arr < 0, lift_arr, 0.0)
+
     ax.bar(xd, au_arr, 0.55, label=r"Unseen-vector baseline ($a_u$)", color="#4c72b0")
-    ax.bar(xd, lift_arr, 0.55, bottom=au_arr, label=r"Seen-vector lift ($s(a_s - a_u)$)", color="#dd8452")
-    for i, (tot, sl) in enumerate(zip(au_arr + lift_arr, s_labels)):
-        y_top = max(tot, au_arr[i])
-        ax.text(i, y_top + 1.8, f"{tot:.1f}%\n({sl})", ha="center", va="bottom", fontsize=8)
+    ax.bar(xd, pos_lift, 0.55, bottom=au_arr, label=r"Seen-vector lift ($s(a_s - a_u) > 0$)", color="#dd8452")
+    ax.bar(
+        xd,
+        neg_lift,
+        0.55,
+        bottom=au_arr,
+        label=r"Conflicting-label loss ($s(a_s - a_u) < 0$, $a_s=0$)",
+        color="#d62728",
+        hatch="///",
+        edgecolor="white",
+    )
+    for i, (tot, au_v, lf_v, sl) in enumerate(zip(au_arr + lift_arr, au_arr, lift_arr, s_labels)):
+        y_top = max(tot, au_v)
+        if lf_v < 0:
+            ax.hlines(tot, i - 0.275, i + 0.275, colors="black", linewidth=1.8, zorder=5)
+            ax.text(i, y_top + 1.8, f"Acc={tot:.1f}%\n(a_u={au_v:.1f}%, {sl})", ha="center", va="bottom", fontsize=7.6)
+        else:
+            ax.text(i, y_top + 1.8, f"{tot:.1f}%\n({sl})", ha="center", va="bottom", fontsize=8.0)
 
     ax.axhline(0, color="black", linewidth=0.8)
     ax.set_xticks(xd)
     ax.set_xticklabels([lbl for _, _, lbl in dec_order])
     ax.set_ylabel("Accuracy (%)")
     ax.set_ylim(-5, 102)
-    ax.set_title(r"ET(18) Accuracy Decomposition: $\mathrm{Acc} = a_u + s(a_s - a_u)$")
-    ax.legend(frameon=True)
+    ax.set_title(r"ET(18) Accuracy Decomposition (10 Seeds): $\mathrm{Acc} = a_u + s(a_s - a_u)$")
+    ax.legend(frameon=True, fontsize=8.5)
     ax.grid(axis="y", linestyle=":", alpha=0.5)
     fig.tight_layout()
     fig.savefig(RESULTS_DIR / "fig_decomposition.png", dpi=300)
@@ -889,22 +1038,22 @@ def make_figures(metrics_df: pd.DataFrame, decomp_df: pd.DataFrame, curves_df: p
 def write_readme_results() -> None:
     txt = """# Results Inventory
 
-Generated by `scripts/run_all.py` on the shared filtered KronoDroid `real_malware_v1.csv` dataset (67 families with >=20 samples in `HighestModDate` <= 2016; 172 mapped static features; 5 seeds `[42, 43, 44, 45, 46]`).
+Generated by `scripts/run_all.py` on the shared filtered KronoDroid `real_malware_v1.csv` dataset (67 families with >=20 samples in `HighestModDate` <= 2016; 172 mapped static features; 10 seeds `[42..51]`).
 
 ## Files
 - `step0_step1_manifest.txt` — Step 0 top-6 date-cluster duplicate audit and Step 1 row-filtering cascade (`41,382` -> `38,434`).
 - `kept_families.txt` — List of the 67 retained families with `<=2016` and total sample counts.
-- `metrics_summary.csv` — Accuracy, Cohen's Kappa, weighted-F1, macro-F1 over present families, and test-majority-class accuracy for all 5 models across Random 70/30, Dedup Random 70/30, and Temporal (`<=2016`) windows, with both row-level and `HighestModDate`-clustered bootstrap 95% CIs (`B=1000`).
+- `metrics_summary.csv` — Accuracy, Cohen's Kappa, weighted-F1, macro-F1 over present families, test-majority oracle accuracy, and train-majority baseline accuracy for all 5 models across Random 70/30, Dedup Random 70/30, and Temporal (`<=2016`, including `POOLED_2017_2020_excl_SMSreg`) windows, with 10-seed SDs, row-level 95% CIs, and `HighestModDate`-clustered bootstrap 95% CIs (`B=1000`).
 - `decomposition_et18.csv` — Exact decomposition of `ET(18)` accuracy into `a_u + s*(a_s - a_u)` and the Random-minus-Temporal gap split across unseen-vector accuracy (`a_u`) and seen-vector lift (`s*(a_s - a_u)`).
-- `per_family_temporal_vs_random.csv` — Per-family recall and precision (5-seed mean & std) in Temporal (`2017–2020`) vs. Random 70/30 for the 16 families with >=30 test rows in `2017+`.
-- `top3_family_share.csv` — Top-3 malware families and percentage share in each regime/window.
+- `per_family_temporal_vs_random.csv` — Per-family recall and precision (10-seed mean & std) plus unique-vector and cross-family overlap counts in Temporal (`2017–2020`) vs. Random 70/30 for the 16 families with >=30 test rows in `2017+`.
+- `top3_family_share.csv` — Top-3 malware families, percentage share, unique 172-feature vectors, unique `(vector, label)` pairs, and novel pairs vs. training in each regime/window.
 - `dedup_family_counts.csv` — Per-family row counts before and after collapsing identical `(172-feature vector, MalFamily)` pairs (keeping earliest `HighestModDate`).
 - `rfecv_curve_seed42.csv` / `rfecv_curve_seed42.txt` — Seed 42 RFECV 3-fold CV accuracy vs. feature count for `PRIMARY_TEMPORAL_cutoff_2016` and `PRIMARY_RANDOM_cutoff_2016`.
-- `fig_accuracy_by_window.png` — Bar chart of accuracy by regime/window with 95% CIs and test-majority-class reference.
-- `fig_macro_f1_by_window.png` — Bar chart of Macro-F1 over present families (including matched 38-family Random baseline) with 95% CIs.
-- `fig_decomposition.png` — Stacked bar chart of `ET(18)` accuracy decomposition (`a_u` vs. `s*(a_s - a_u)`).
+- `fig_accuracy_by_window.png` — Bar chart of accuracy by regime/window with 95% CIs, test-majority oracle, and train-majority baseline.
+- `fig_macro_f1_by_window.png` — Bar chart of Macro-F1 over present families (including matched 38-family Random baseline and Pooled excl. SMSreg) with 95% CIs.
+- `fig_decomposition.png` — Decomposition bar chart of `ET(18)` accuracy (`a_u`, positive seen-vector lift, and hatched crimson negative conflicting-label loss when `a_s = 0`).
 - `fig_rfecv_curves_seed42.png` — Seed 42 RFECV CV-accuracy curves showing the flat plateau across feature counts.
-- `run_log.txt` — Environment versions, deviations logged, and per-step execution runtimes.
+- `run_log.txt` — Environment versions, LightGBM default collapse + train-CV fix logs, train accuracies per regime, and execution runtimes.
 - `kronodroid_literature_check.txt` — Verbatim <30-word quotes and section numbers from the KronoDroid paper (`Computers & Security` 110, 2021).
 - `temporal_suite_cutoff_2016.txt` / `temporal_suite_cutoff_2015.txt` — Earlier full text logs including Lookup-only baseline and `<=2015` sensitivity check.
 - `random_baseline.txt` / `per_family_baseline.txt` — Earlier 5-seed random baseline text output across all 67 families.
