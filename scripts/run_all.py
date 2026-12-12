@@ -162,7 +162,10 @@ def bootstrap_from_weights(
         train_maj_arr[b] = 100.0 * float(true_counts[train_maj_cls] / w_sum)
         for m, p_idx in pairs.items():
             cm = np.bincount(p_idx, weights=w, minlength=cc).reshape(n_classes, n_classes)
-            acc, kap, wf1, mf1, _ = cm_metrics(cm, present_labels)
+            # Recompute present families per bootstrap resample (intersected with target present_labels)
+            # so omitted rare families are excluded from Macro-F1 instead of injecting 0.0.
+            active_present = present_labels[cm.sum(axis=1)[present_labels] > 0]
+            acc, kap, wf1, mf1, _ = cm_metrics(cm, active_present)
             out[m][b, 0] = acc
             out[m][b, 1] = kap
             out[m][b, 2] = wf1
