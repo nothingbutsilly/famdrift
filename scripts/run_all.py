@@ -890,20 +890,40 @@ def make_figures(metrics_df: pd.DataFrame, decomp_df: pd.DataFrame, curves_df: p
         offset = (idx_m - 2) * width
         ax.bar(x + offset, ys, width, label=m, color=colors[m], alpha=0.88, yerr=[err_lo, err_hi], capsize=2.5, error_kw={"lw": 1.0})
 
-    # Plot test-majority oracle AND train-majority baseline markers
-    test_maj_vals, train_maj_vals = [], []
-    for reg, win, _ in win_order:
+    # Plot isolated per-window test-majority oracle and train-majority baseline thresholds (unconnected across categories)
+    for xi, (reg, win, _) in enumerate(win_order):
         sub = metrics_df[(metrics_df["regime"] == reg) & (metrics_df["window"] == win) & (metrics_df["model"] == "ET18")]
-        test_maj_vals.append(sub.iloc[0]["test_maj_acc"])
-        train_maj_vals.append(sub.iloc[0]["train_maj_acc"])
-    ax.plot(x, test_maj_vals, "k--o", linewidth=1.4, markersize=5, label="Test-majority oracle")
-    ax.plot(x, train_maj_vals, color="#444444", linestyle=":", marker="s", linewidth=1.6, markersize=5, label="Train-majority baseline")
+        r0 = sub.iloc[0]
+        ax.hlines(
+            r0["test_maj_acc"],
+            xi - 0.37,
+            xi + 0.37,
+            colors="black",
+            linestyles="--",
+            linewidth=1.8,
+            zorder=6,
+            label="Test-majority oracle" if xi == 0 else None,
+        )
+        ax.hlines(
+            r0["train_maj_acc"],
+            xi - 0.37,
+            xi + 0.37,
+            colors="#444444",
+            linestyles=":",
+            linewidth=2.0,
+            zorder=6,
+            label="Train-majority baseline" if xi == 0 else None,
+        )
 
     ax.set_xticks(x)
     ax.set_xticklabels([lbl for _, _, lbl in win_order])
     ax.set_ylabel("Accuracy (%)")
     ax.set_ylim(0, 100)
-    ax.set_title("Accuracy by Regime & Temporal Window (10 Seeds; 95% CI: Date-Clustered for Temporal, Row-Bootstrap for Random)")
+    ax.set_title(
+        "Accuracy by Regime & Temporal Window (10-Seed Mean; Error Bars = 95% CI Only, Excl. Seed SD)\n"
+        "95% CI: Date-Clustered for Temporal, Row-Bootstrap for Random (e.g., ET18_bal 2017 Seed SD = ±19.4 pts)",
+        fontsize=10.5,
+    )
     ax.legend(ncol=4, frameon=True, fontsize=8.2)
     ax.grid(axis="y", linestyle=":", alpha=0.5)
     fig.tight_layout()
@@ -939,7 +959,11 @@ def make_figures(metrics_df: pd.DataFrame, decomp_df: pd.DataFrame, curves_df: p
     ax.set_xticklabels([lbl for _, _, lbl in win_order_mf1])
     ax.set_ylabel("Macro-F1 over Present Families (%)")
     ax.set_ylim(0, 85)
-    ax.set_title("Macro-F1 by Regime & Window (10 Seeds; Matched 38-Family Random vs. Temporal Present Families)")
+    ax.set_title(
+        "Macro-F1 by Regime & Window (10-Seed Mean; Error Bars = 95% CI Only, Excl. Seed SD)\n"
+        "Matched 38-Family Random vs. Temporal Present Families (Date-Clustered CI for Temporal)",
+        fontsize=10.5,
+    )
     ax.legend(ncol=3, frameon=True, fontsize=8.5)
     ax.grid(axis="y", linestyle=":", alpha=0.5)
     fig.tight_layout()
@@ -1024,11 +1048,25 @@ def make_figures(metrics_df: pd.DataFrame, decomp_df: pd.DataFrame, curves_df: p
         ax.axvline(sel_n, color=color, linestyle="--", linewidth=1.1, alpha=0.75)
         ax.scatter([sel_n], [sel_acc], color=color, s=50, zorder=5)
 
+    pooled_et18_row = metrics_df[
+        (metrics_df["regime"] == "temporal_le2016")
+        & (metrics_df["window"] == "POOLED_2017_2020")
+        & (metrics_df["model"] == "ET18")
+    ].iloc[0]
+    pooled_et18_acc = float(pooled_et18_row["acc_mean"])
+    ax.axhline(
+        pooled_et18_acc,
+        color="#d62728",
+        linestyle=":",
+        linewidth=1.8,
+        label=f"Pooled 2017–2020 ET(18) temporal test acc ({pooled_et18_acc:.1f}%)",
+    )
+
     ax.set_xlabel("Number of Features Selected (RFECV step=5, cv=3)")
-    ax.set_ylabel("3-Fold CV Accuracy (%)")
-    ax.set_title("RFECV Cross-Validation Accuracy Curve (Seed 42)")
-    ax.set_ylim(38, 88)
-    ax.legend(frameon=True)
+    ax.set_ylabel("Accuracy (%)")
+    ax.set_title("RFECV 3-Fold CV Accuracy Plateau vs. Temporal Test Accuracy (Seed 42)")
+    ax.set_ylim(20, 90)
+    ax.legend(loc="center right", frameon=True, fontsize=8.5)
     ax.grid(linestyle=":", alpha=0.5)
     fig.tight_layout()
     fig.savefig(RESULTS_DIR / "fig_rfecv_curves_seed42.png", dpi=300)
