@@ -1,0 +1,11 @@
+=== RUN_ALL REPRODUCIBILITY & TIMING LOG ===
+Environment: numpy=2.5.5, pandas=3.1.2, scikit-learn=1.10.0, lightgbm=4.7.0, xgboost=3.4.1
+Seeds: [42, 43, 44, 45, 46], Bootstrap B=1000 (seed=20261212), Cutoff=2016
+Deviations logged: RFECV uses step=5, cv=3, RandomForest(n_estimators=50); dedup collapses identical (172-vec, MalFamily) keeping earliest HighestModDate and drops FakeNotify (<3 rows); RF/LightGBM/XGBoost run at default n_estimators=100 (tree_method='hist' for XGBoost); LightGBM collapsed at defaults.
+
+[Step 1] Step 0 & Step 1 filter manifest: 1.58s
+[Step 2] Temporal <=2016 (5 seeds x 5 models + row & date-cluster bootstrap): 630.35s
+[Step 3] Random 70/30 (5 seeds x 5 models + bootstrap): 473.11s
+[Step 4] Dedup Random + Dedup Temporal ET18 decomposition: 456.77s
+[Step 5-6] CSV export & PNG figures: 1.51s
+Total run_all elapsed: 1565.99s

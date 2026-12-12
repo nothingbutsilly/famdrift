@@ -1,0 +1,10 @@
+window,n_rows,n_families,top1_family,top1_count,top1_share_pct,top2_family,top2_count,top2_share_pct,top3_family,top3_count,top3_share_pct
+train_le2016,29513,67,Airpush/StopSMS,7731,26.2,Boxer,3470,11.76,Malap,2704,9.16
+random_30pct_seed42,11531,67,Airpush/StopSMS,2324,20.15,SMSreg,1473,12.77,Malap,1194,10.35
+dedup_random_30pct_seed42,3546,66,Airpush/StopSMS,872,24.59,Agent,429,12.1,Malap,212,5.98
+temporal_2017,4668,30,SMSreg,3306,70.82,Malap,571,12.23,Agent,406,8.7
+temporal_2018,3797,36,SMSreg,1215,32.0,Agent,771,20.31,Malap,559,14.72
+temporal_2018_excl_6_15_2018,3216,27,SMSreg,1211,37.66,Agent,693,21.55,Malap,558,17.35
+temporal_2019_2020,456,14,Malap,145,31.8,Agent,86,18.86,MobiDash,77,16.89
+temporal_POOLED_2017_2020,8921,38,SMSreg,4586,51.41,Malap,1275,14.29,Agent,1263,14.16
+temporal_POOLED_excl_6_15_2018,8340,32,SMSreg,4582,54.94,Malap,1274,15.28,Agent,1185,14.21
