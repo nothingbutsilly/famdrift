@@ -1,4 +1,4 @@
-=== RFECV CV-SCORE CURVE (Seed 42: PRIMARY_FULL_cutoff_2016) ===
+=== RFECV CV-SCORE CURVE (Seed 42: PRIMARY_TEMPORAL_cutoff_2016) ===
 Selected n_features = 77
 n_features | mean_cv_acc | std_cv_acc
          1 |    0.411242 |   0.004050
@@ -38,7 +38,7 @@ n_features | mean_cv_acc | std_cv_acc
        167 |    0.831735 |   0.003410
        172 |    0.833158 |   0.003926
 
-=== RFECV CV-SCORE CURVE (Seed 42: PRIMARY_FULL_cutoff_2016) ===
+=== RFECV CV-SCORE CURVE (Seed 42: PRIMARY_RANDOM_cutoff_2016) ===
 Selected n_features = 67
 n_features | mean_cv_acc | std_cv_acc
          1 |    0.441921 |   0.002073
@@ -75,6 +75,6 @@ n_features | mean_cv_acc | std_cv_acc
        152 |    0.841356 |   0.004829
        157 |    0.840687 |   0.004882
        162 |    0.842694 |   0.005153
-       167 |    0.842359 |   0.004628
+       167 |    0.842397 |   0.004679
        172 |    0.841393 |   0.005173
 

@@ -436,13 +436,13 @@ def main() -> None:
 
     # Temporal (full shared)
     temp_lines, win_fam_map = run_temporal_block(
-        f"{label_tag}_FULL_cutoff_{cutoff}", df_shared, cutoff, feature_cols, kept_fams, curve_lines=curve_lines
+        f"{label_tag}_TEMPORAL_cutoff_{cutoff}", df_shared, cutoff, feature_cols, kept_fams, curve_lines=curve_lines
     )
     out_lines.extend(temp_lines)
 
     # Random 70/30 (full shared, plus window-matched macro-F1)
     rand_lines = run_random_block(
-        f"{label_tag}_FULL_cutoff_{cutoff}", df_shared, feature_cols, kept_fams, win_fam_map, curve_lines=curve_lines
+        f"{label_tag}_RANDOM_cutoff_{cutoff}", df_shared, feature_cols, kept_fams, win_fam_map, curve_lines=curve_lines
     )
     out_lines.extend(rand_lines)
 
