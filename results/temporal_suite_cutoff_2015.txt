@@ -1,0 +1,103 @@
+=== SENSITIVITY_CHECK: TRAIN <= 2015 | TEST > 2015 ===
+Library versions: numpy=2.5.5, pandas=3.1.2, scikit-learn=1.10.0
+Shared filtered dataset: 38122 rows, 61 families (>=20 in <= 2015), 172 features
+Seeds: [42, 43, 44, 45, 46]
+RFECV: RandomForestClassifier(n_estimators=50), StratifiedKFold(cv=3, shuffle=True), step=5, scoring='accuracy'
+Classifier: ExtraTreesClassifier(n_estimators=18)
+Lookup baseline: modal train label on exact 172-feature match (ties broken by train frequency, then label id); else train majority class.
+Window Macro-F1 definition: f1_score(y_true_w, y_pred_w, labels=present_fams_in_w, average='macro', zero_division=0).
+
+=== SENSITIVITY AUDIT: '6/15/2018' WITHIN SHARED SET (cutoff<=2015) ===
+Rows on 6/15/2018: 581 / 3771 in 2018 window (15.41%)
+Unique 172-feature vectors: 243 | Multi-row vectors: 54 | Vectors with conflicting labels: 12 (spanning 128 rows)
+Conflicting label groups on 6/15/2018:
+  rows=6 -> labels={'FakeInst': 5, 'Boxer': 1}
+  rows=24 -> labels={'FakeInst': 20, 'BankBot': 4}
+  rows=4 -> labels={'FakeInst': 3, 'Robtes': 1}
+  rows=3 -> labels={'Locker/SLocker Ransomware': 2, 'FakeInst': 1}
+  rows=8 -> labels={'Boxer': 5, 'FakeInst': 3}
+  rows=45 -> labels={'Boxer': 44, 'FakeInst': 1}
+  rows=9 -> labels={'Boxer': 7, 'FakeInst': 2}
+  rows=8 -> labels={'Boxer': 7, 'FakeInst': 1}
+  rows=3 -> labels={'Boxer': 2, 'FakeInst': 1}
+  rows=13 -> labels={'Boxer': 10, 'FakeInst': 3}
+  rows=2 -> labels={'FakeInst': 1, 'Dowgin': 1}
+  rows=3 -> labels={'BankBot': 2, 'Agent': 1}
+
+=== CHRONOLOGICAL TEMPORAL EVALUATION: SENSITIVITY_CHECK_FULL_cutoff_2015 (train<=2015: n=27091, test>2015: n=11031) ===
+  [Seed 42] train fit elapsed=69.3s | n_sel=52/172
+  [Seed 43] train fit elapsed=67.7s | n_sel=87/172
+  [Seed 44] train fit elapsed=64.6s | n_sel=87/172
+  [Seed 45] train fit elapsed=65.1s | n_sel=82/172
+  [Seed 46] train fit elapsed=56.9s | n_sel=147/172
+
+  [5-Seed Mean +/- Std Summary] n_sel=91.00 +/- 34.53
+  Window 2016                           (n=2261, fams=24) | seen172=23.97% seenSel=23.97 +/- 0.00% | ET acc=26.09 +/- 2.66% kappa=20.20 +/- 2.61% wf1=27.83 +/- 3.74% mf1_present=20.36 +/- 3.34% mf1_excl_gen=16.78 +/- 3.73% (ET_seen=24.35 +/- 0.00%, ET_unseen=26.64 +/- 3.49%) | Lookup acc= 6.15% (seen=24.35%, unseen= 0.41%)
+  Window 2017                           (n=4620, fams=26) | seen172= 2.60% seenSel=2.60 +/- 0.00% | ET acc=14.92 +/- 13.26% kappa=-2.57 +/- 10.06% wf1=17.13 +/- 17.85% mf1_present=7.68 +/- 2.10% mf1_excl_gen=6.27 +/- 1.73% (ET_seen=19.17 +/- 0.00%, ET_unseen=14.80 +/- 13.62%) | Lookup acc= 0.56% (seen=19.17%, unseen= 0.07%)
+  Window 2018                           (n=3771, fams=33) | seen172=21.32% seenSel=21.32 +/- 0.00% | ET acc=30.33 +/- 4.72% kappa=21.10 +/- 4.77% wf1=31.99 +/- 5.17% mf1_present=20.56 +/- 1.86% mf1_excl_gen=20.41 +/- 1.53% (ET_seen=55.97 +/- 0.00%, ET_unseen=23.38 +/- 6.00%) | Lookup acc=11.96% (seen=55.97%, unseen= 0.03%)
+  Window 2019-2020                      (n= 379, fams=13) | seen172= 2.11% seenSel=2.11 +/- 0.00% | ET acc=4.70 +/- 1.53% kappa=1.26 +/- 1.37% wf1=6.29 +/- 1.92% mf1_present=3.47 +/- 1.14% mf1_excl_gen=2.20 +/- 1.20% (ET_seen=50.00 +/- 0.00%, ET_unseen=3.72 +/- 1.56%) | Lookup acc= 1.06% (seen=50.00%, unseen= 0.00%)
+  Window 2018_excl_6_15_2018            (n=3190, fams=24) | seen172= 7.68% seenSel=7.68 +/- 0.00% | ET acc=25.67 +/- 5.66% kappa=13.53 +/- 5.75% wf1=28.55 +/- 6.21% mf1_present=11.66 +/- 1.98% mf1_excl_gen=9.88 +/- 1.47% (ET_seen=53.47 +/- 0.00%, ET_unseen=23.35 +/- 6.13%) | Lookup acc= 4.14% (seen=53.47%, unseen= 0.03%)
+  Window POOLED_2016_2020               (n=11031, fams=36) | seen172=13.36% seenSel=13.36 +/- 0.00% | ET acc=22.13 +/- 7.49% kappa=12.16 +/- 7.18% wf1=23.85 +/- 9.43% mf1_present=17.90 +/- 2.31% mf1_excl_gen=16.91 +/- 2.25% (ET_seen=41.32 +/- 0.00%, ET_unseen=19.17 +/- 8.64%) | Lookup acc= 5.62% (seen=41.32%, unseen= 0.12%)
+  Window POOLED_2016_2020_excl_6_15_2018 (n=10450, fams=30) | seen172= 8.76% seenSel=8.76 +/- 0.00% | ET acc=20.25 +/- 7.92% kappa=9.28 +/- 7.60% wf1=22.46 +/- 10.10% mf1_present=11.18 +/- 2.87% mf1_excl_gen=8.97 +/- 2.89% (ET_seen=31.69 +/- 0.00%, ET_unseen=19.15 +/- 8.69%) | Lookup acc= 2.88% (seen=31.69%, unseen= 0.12%)
+
+=== RANDOM 70/30 STRATIFIED BASELINE: SENSITIVITY_CHECK_FULL_cutoff_2015 (n=38122, families=61) ===
+  [Seed 42] (63.4s) n_sel=97 | seen172=76.65% | ET acc=84.53% kappa=82.90% wf1=84.07% mf1=66.47% (seen=93.28%, unseen=55.82%) | Lookup acc=77.56% (seen=93.32%, unseen=25.83%)
+  [Seed 43] (53.7s) n_sel=162 | seen172=76.03% | ET acc=84.48% kappa=82.83% wf1=83.98% mf1=64.84% (seen=93.50%, unseen=55.87%) | Lookup acc=77.38% (seen=93.50%, unseen=26.26%)
+  [Seed 44] (62.2s) n_sel=92 | seen172=76.13% | ET acc=84.88% kappa=83.27% wf1=84.42% mf1=67.48% (seen=93.60%, unseen=57.07%) | Lookup acc=77.29% (seen=93.45%, unseen=25.75%)
+  [Seed 45] (58.4s) n_sel=127 | seen172=76.78% | ET acc=85.21% kappa=83.65% wf1=84.70% mf1=67.01% (seen=93.30%, unseen=58.47%) | Lookup acc=77.59% (seen=93.25%, unseen=25.83%)
+  [Seed 46] (61.0s) n_sel=112 | seen172=75.93% | ET acc=84.86% kappa=83.24% wf1=84.31% mf1=66.29% (seen=93.74%, unseen=56.88%) | Lookup acc=77.49% (seen=93.82%, unseen=25.97%)
+  [5-Seed Mean +/- Std] n_sel=118.00 +/- 28.15
+    ExtraTrees: acc=84.79 +/- 0.30% | kappa=83.18 +/- 0.33% | wf1=84.30 +/- 0.28% | mf1_all(61)=66.42 +/- 1.00% | mf1_excl_gen(57)=65.44 +/- 1.03%
+    Seen/Unseen (172-feat): seen_share=76.30 +/- 0.38% | seen_share_sel=76.30 +/- 0.38% | ET_seen=93.49 +/- 0.19% | ET_unseen=56.82 +/- 1.08%
+    Lookup-Only (172-feat): acc=77.46 +/- 0.12% | seen=93.47 +/- 0.22% | unseen=25.93 +/- 0.20%
+    Random Macro-F1 matched to temporal window family sets:
+      on 2016 families (24): 69.05 +/- 1.11%
+      on 2017 families (26): 68.03 +/- 1.08%
+      on 2018 families (33): 66.20 +/- 1.06%
+      on 2019-2020 families (13): 75.71 +/- 0.58%
+      on 2018_excl_6_15_2018 families (24): 67.55 +/- 1.23%
+      on POOLED_2016_2020 families (36): 66.40 +/- 1.19%
+      on POOLED_2016_2020_excl_6_15_2018 families (30): 66.60 +/- 1.44%
+
+=== DEDUP VARIANT PREP (cutoff<=2015) ===
+Before dedup: 38122 rows, 61 families.
+After collapsing identical (172-feature vector, MalFamily) keeping earliest HighestModDate: 11687 rows.
+Families dropped for <3 total or <2 train rows after dedup (required for StratifiedShuffleSplit/cv=3): {'FakeNotify': 1}
+Final dedup dataset: 11686 rows, 60 families (train<=2015: 9935, test>2015: 1751).
+
+=== CHRONOLOGICAL TEMPORAL EVALUATION: SENSITIVITY_CHECK_DEDUP_cutoff_2015 (train<=2015: n=9935, test>2015: n=1751) ===
+  [Seed 42] train fit elapsed=38.0s | n_sel=107/172
+  [Seed 43] train fit elapsed=41.6s | n_sel=52/172
+  [Seed 44] train fit elapsed=42.4s | n_sel=42/172
+  [Seed 45] train fit elapsed=38.1s | n_sel=107/172
+  [Seed 46] train fit elapsed=36.3s | n_sel=132/172
+
+  [5-Seed Mean +/- Std Summary] n_sel=88.00 +/- 38.96
+  Window 2016                           (n= 466, fams=23) | seen172= 2.36% seenSel=2.36 +/- 0.00% | ET acc=23.30 +/- 2.96% kappa=16.47 +/- 3.10% wf1=28.36 +/- 3.51% mf1_present=13.49 +/- 2.03% mf1_excl_gen=9.97 +/- 2.04% (ET_seen=0.00 +/- 0.00%, ET_unseen=23.87 +/- 3.04%) | Lookup acc= 1.29% (seen= 0.00%, unseen= 1.32%)
+  Window 2017                           (n= 642, fams=24) | seen172= 0.93% seenSel=0.93 +/- 0.00% | ET acc=21.71 +/- 1.75% kappa=7.18 +/- 2.15% wf1=23.59 +/- 1.74% mf1_present=6.59 +/- 1.49% mf1_excl_gen=5.40 +/- 1.63% (ET_seen=0.00 +/- 0.00%, ET_unseen=21.92 +/- 1.77%) | Lookup acc= 0.47% (seen= 0.00%, unseen= 0.47%)
+  Window 2018                           (n= 566, fams=27) | seen172=18.37% seenSel=18.37 +/- 0.00% | ET acc=24.52 +/- 3.22% kappa=11.07 +/- 2.87% wf1=26.42 +/- 2.49% mf1_present=6.95 +/- 1.04% mf1_excl_gen=6.17 +/- 1.05% (ET_seen=0.00 +/- 0.00%, ET_unseen=30.04 +/- 3.95%) | Lookup acc= 0.18% (seen= 0.00%, unseen= 0.22%)
+  Window 2019-2020                      (n=  77, fams=13) | seen172= 2.60% seenSel=2.60 +/- 0.00% | ET acc=10.65 +/- 1.93% kappa=1.83 +/- 2.03% wf1=12.37 +/- 1.80% mf1_present=5.33 +/- 2.10% mf1_excl_gen=3.63 +/- 3.04% (ET_seen=0.00 +/- 0.00%, ET_unseen=10.93 +/- 1.98%) | Lookup acc= 0.00% (seen= 0.00%, unseen= 0.00%)
+  Window 2018_excl_6_15_2018            (n= 460, fams=21) | seen172= 2.61% seenSel=2.61 +/- 0.00% | ET acc=29.43 +/- 3.88% kappa=12.00 +/- 3.22% wf1=31.34 +/- 3.11% mf1_present=9.29 +/- 1.69% mf1_excl_gen=8.40 +/- 1.90% (ET_seen=0.00 +/- 0.00%, ET_unseen=30.22 +/- 3.99%) | Lookup acc= 0.22% (seen= 0.00%, unseen= 0.22%)
+  Window POOLED_2016_2020               (n=1751, fams=33) | seen172= 7.02% seenSel=7.02 +/- 0.00% | ET acc=22.56 +/- 1.92% kappa=11.89 +/- 2.31% wf1=25.35 +/- 2.18% mf1_present=7.58 +/- 1.53% mf1_excl_gen=5.87 +/- 1.54% (ET_seen=0.00 +/- 0.00%, ET_unseen=24.26 +/- 2.07%) | Lookup acc= 0.57% (seen= 0.00%, unseen= 0.61%)
+  Window POOLED_2016_2020_excl_6_15_2018 (n=1645, fams=29) | seen172= 1.88% seenSel=1.88 +/- 0.00% | ET acc=23.81 +/- 2.01% kappa=12.54 +/- 2.45% wf1=26.69 +/- 2.31% mf1_present=8.82 +/- 1.82% mf1_excl_gen=6.95 +/- 1.88% (ET_seen=0.00 +/- 0.00%, ET_unseen=24.26 +/- 2.05%) | Lookup acc= 0.61% (seen= 0.00%, unseen= 0.62%)
+
+=== RANDOM 70/30 STRATIFIED BASELINE: SENSITIVITY_CHECK_DEDUP_cutoff_2015 (n=11686, families=60) ===
+  [Seed 42] (34.9s) n_sel=112 | seen172=7.84% | ET acc=54.42% kappa=48.90% wf1=53.28% mf1=40.28% (seen=0.00%, unseen=59.05%) | Lookup acc=24.39% (seen=0.00%, unseen=26.46%)
+  [Seed 43] (37.7s) n_sel=67 | seen172=8.36% | ET acc=53.14% kappa=47.50% wf1=52.00% mf1=36.00% (seen=0.00%, unseen=57.98%) | Lookup acc=24.56% (seen=0.00%, unseen=26.80%)
+  [Seed 44] (38.8s) n_sel=47 | seen172=8.50% | ET acc=53.31% kappa=47.51% wf1=52.09% mf1=38.55% (seen=0.00%, unseen=58.26%) | Lookup acc=24.47% (seen=0.00%, unseen=26.75%)
+  [Seed 45] (37.1s) n_sel=82 | seen172=7.82% | ET acc=54.36% kappa=48.97% wf1=53.52% mf1=39.55% (seen=0.00%, unseen=58.97%) | Lookup acc=24.53% (seen=0.00%, unseen=26.61%)
+  [Seed 46] (37.6s) n_sel=67 | seen172=8.16% | ET acc=53.28% kappa=47.67% wf1=52.46% mf1=41.42% (seen=0.00%, unseen=58.01%) | Lookup acc=24.42% (seen=0.00%, unseen=26.58%)
+  [5-Seed Mean +/- Std] n_sel=75.00 +/- 24.14
+    ExtraTrees: acc=53.70 +/- 0.63% | kappa=48.11 +/- 0.76% | wf1=52.67 +/- 0.69% | mf1_all(60)=39.16 +/- 2.05% | mf1_excl_gen(56)=38.97 +/- 2.16%
+    Seen/Unseen (172-feat): seen_share=8.13 +/- 0.30% | seen_share_sel=8.13 +/- 0.30% | ET_seen=0.00 +/- 0.00% | ET_unseen=58.46 +/- 0.52%
+    Lookup-Only (172-feat): acc=24.47 +/- 0.07% | seen=0.00 +/- 0.00% | unseen=26.64 +/- 0.13%
+    Random Macro-F1 matched to temporal window family sets:
+      on 2016 families (23): 38.83 +/- 1.92%
+      on 2017 families (24): 35.17 +/- 1.53%
+      on 2018 families (27): 35.55 +/- 1.16%
+      on 2019-2020 families (13): 38.15 +/- 1.85%
+      on 2018_excl_6_15_2018 families (21): 38.73 +/- 0.87%
+      on POOLED_2016_2020 families (33): 33.84 +/- 1.12%
+      on POOLED_2016_2020_excl_6_15_2018 families (29): 34.87 +/- 0.95%
+
+Total elapsed for cutoff<=2015: 1016.6s
