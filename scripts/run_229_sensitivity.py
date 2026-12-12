@@ -4,7 +4,7 @@ Reproduces:
   - Item C.7: Reconciliation of 898 raw '2/29/2008' rows across Steps 1-4.
   - Item C.8: Impact on >=20 train-window family threshold (67 -> 68 families, adding SmForw)
               and 10-seed ET18 headline benchmark (random 70/30, pooled temporal, dedup random
-              matched-to-temporal, dedup temporal) with fixed row & date-clustered 95% CIs.
+              matched-to-temporal, dedup temporal) with HighestModDate-clustered 95% CIs.
   - Item C.9: EarliestModDate == HighestModDate cluster analysis (1980 defaults & top clusters).
 
 Outputs:
@@ -29,7 +29,6 @@ from run_all import (
     SEEDS,
     bootstrap_from_weights,
     build_date_cluster_boot_weights,
-    build_row_boot_weights,
     build_shared_date_cluster_mult,
     fit_rfecv_only,
     point_metrics,
@@ -109,14 +108,11 @@ def summarize_row(
     n_fams: int,
     n_dates: int,
     pts: list[tuple[float, float, float, float, float]],
-    rb_list: list[np.ndarray],
     db_list: list[np.ndarray],
     train_maj_acc: float,
     test_maj_acc: float,
 ) -> dict:
-    rb_avg = np.mean(rb_list, axis=0)
     db_avg = np.mean(db_list, axis=0)
-    r_lo, r_hi = np.percentile(rb_avg, 2.5, axis=0), np.percentile(rb_avg, 97.5, axis=0)
     d_lo, d_hi = np.percentile(db_avg, 2.5, axis=0), np.percentile(db_avg, 97.5, axis=0)
     return {
         "regime": regime,
@@ -127,20 +123,14 @@ def summarize_row(
         "n_unique_dates": n_dates,
         "acc_mean": round(float(np.mean([p[0] for p in pts])), 4),
         "acc_std": round(float(np.std([p[0] for p in pts], ddof=1)), 4),
-        "acc_row_ci_lo": round(float(r_lo[0]), 4),
-        "acc_row_ci_hi": round(float(r_hi[0]), 4),
         "acc_date_ci_lo": round(float(d_lo[0]), 4),
         "acc_date_ci_hi": round(float(d_hi[0]), 4),
         "kappa_mean": round(float(np.mean([p[1] for p in pts])), 4),
         "kappa_std": round(float(np.std([p[1] for p in pts], ddof=1)), 4),
-        "kappa_row_ci_lo": round(float(r_lo[1]), 4),
-        "kappa_row_ci_hi": round(float(r_hi[1]), 4),
         "kappa_date_ci_lo": round(float(d_lo[1]), 4),
         "kappa_date_ci_hi": round(float(d_hi[1]), 4),
         "mf1_present_mean": round(float(np.mean([p[3] for p in pts])), 4),
         "mf1_present_std": round(float(np.std([p[3] for p in pts], ddof=1)), 4),
-        "mf1_present_row_ci_lo": round(float(r_lo[3]), 4),
-        "mf1_present_row_ci_hi": round(float(r_hi[3]), 4),
         "mf1_present_date_ci_lo": round(float(d_lo[3]), 4),
         "mf1_present_date_ci_hi": round(float(d_hi[3]), 4),
         "test_maj_acc": round(float(test_maj_acc), 4),
@@ -199,17 +189,14 @@ def main() -> None:
     for wn, wdf in temp_windows:
         yw = np.array([fam_to_idx[f] for f in wdf["MalFamily"]], dtype=np.int32)
         pres = np.unique(yw).astype(np.int32)
-        row_bw = build_row_boot_weights(len(yw), BOOT_SEED + 5000 + sum(ord(c) for c in wn))
         date_bw, n_dates = build_date_cluster_boot_weights(wdf["_h_str"].to_numpy(), BOOT_SEED + 5777 + sum(ord(c) for c in wn))
         pts = [point_metrics(yw, yp, n_classes, pres) for yp in win_preds[wn]]
-        rb_list, db_list = [], []
+        db_list = []
         for yp in win_preds[wn]:
-            rb, _, _ = bootstrap_from_weights(yw, {"ET18": yp}, n_classes, pres, row_bw, train_maj)
             db, _, _ = bootstrap_from_weights(yw, {"ET18": yp}, n_classes, pres, date_bw, train_maj)
-            rb_list.append(rb["ET18"])
             db_list.append(db["ET18"])
         tr_maj_acc = 100.0 * float((yw == train_maj).mean())
-        results.append(summarize_row("temporal_le2016", wn, len(yw), len(pres), n_dates, pts, rb_list, db_list, tr_maj_acc, pts[0][4]))
+        results.append(summarize_row("temporal_le2016", wn, len(yw), len(pres), n_dates, pts, db_list, tr_maj_acc, pts[0][4]))
 
     # 2. Random 70/30
     X_all = df_shared[feats].to_numpy(dtype=np.float32)
@@ -217,7 +204,7 @@ def main() -> None:
     all_labels = np.arange(n_classes, dtype=np.int32)
     matched_temp_labels = np.unique([fam_to_idx[f] for f in te_df["MalFamily"]]).astype(np.int32)
     rand_date_mult, rand_date_inv, _ = build_shared_date_cluster_mult(df_shared["_h_str"].to_numpy(), BOOT_SEED + 5333)
-    r_pts, r_m_pts, r_rb, r_db, r_m_rb, r_m_db, r_nd, r_tmaj, r_trmaj = [], [], [], [], [], [], [], [], []
+    r_pts, r_m_pts, r_db, r_m_db, r_nd, r_tmaj, r_trmaj = [], [], [], [], [], [], []
     for seed in SEEDS:
         t0 = time.perf_counter()
         sss = StratifiedShuffleSplit(n_splits=1, test_size=0.30, random_state=seed)
@@ -234,23 +221,20 @@ def main() -> None:
         r_tmaj.append(pm[4])
         r_trmaj.append(100.0 * float((yt == tr_maj).mean()))
         r_m_pts.append(point_metrics(yt, yp, n_classes, matched_temp_labels))
-        bw = build_row_boot_weights(len(yt), BOOT_SEED + 5100 + seed)
         dbw = rand_date_mult[:, rand_date_inv[te_idx]]
-        bo, _, _ = bootstrap_from_weights(yt, {"ET18": yp}, n_classes, all_labels, bw, tr_maj)
         dbo, _, _ = bootstrap_from_weights(yt, {"ET18": yp}, n_classes, all_labels, dbw, tr_maj)
-        bm, _, _ = bootstrap_from_weights(yt, {"ET18": yp}, n_classes, matched_temp_labels, bw, tr_maj)
         dbm, _, _ = bootstrap_from_weights(yt, {"ET18": yp}, n_classes, matched_temp_labels, dbw, tr_maj)
-        r_rb.append(bo["ET18"]); r_db.append(dbo["ET18"])
-        r_m_rb.append(bm["ET18"]); r_m_db.append(dbm["ET18"])
+        r_db.append(dbo["ET18"])
+        r_m_db.append(dbm["ET18"])
         print(f"random keep-229 seed={seed} done ({time.perf_counter()-t0:.1f}s)", flush=True)
 
     results.append(summarize_row(
         "random_70_30", f"all_{n_classes}_families", len(yt), n_classes, int(round(np.mean(r_nd))),
-        r_pts, r_rb, r_db, float(np.mean(r_trmaj)), float(np.mean(r_tmaj)),
+        r_pts, r_db, float(np.mean(r_trmaj)), float(np.mean(r_tmaj)),
     ))
     results.append(summarize_row(
         "random_70_30", f"matched_2017_2020_{len(matched_temp_labels)}_fams", len(yt), len(matched_temp_labels),
-        int(round(np.mean(r_nd))), r_m_pts, r_m_rb, r_m_db, float(np.mean(r_trmaj)), float(np.mean(r_tmaj)),
+        int(round(np.mean(r_nd))), r_m_pts, r_m_db, float(np.mean(r_trmaj)), float(np.mean(r_tmaj)),
     ))
 
     # 3. Dedup Random (matched to dedup temporal present fams) & Dedup Temporal
@@ -262,7 +246,7 @@ def main() -> None:
     dedup_temp_labels = np.array(sorted({fam_to_idx_dedup[f] for f in te_dd["MalFamily"]}), dtype=np.int32)
     dedup_date_mult, dedup_date_inv, _ = build_shared_date_cluster_mult(df_dedup["_h_str"].to_numpy(), BOOT_SEED + 5444)
 
-    dr_pts, dr_m_pts, dr_rb, dr_db, dr_m_rb, dr_m_db = [], [], [], [], [], []
+    dr_pts, dr_m_pts, dr_db, dr_m_db = [], [], [], []
     dr_nd, dr_m_nd, dr_m_nr, dr_tmaj, dr_trmaj, dr_m_tmaj, dr_m_trmaj = [], [], [], [], [], [], []
     for seed in SEEDS:
         t0 = time.perf_counter()
@@ -287,26 +271,22 @@ def main() -> None:
         dr_tmaj.append(pm[4]); dr_trmaj.append(100.0 * float((yt == tr_maj).mean()))
         dr_m_tmaj.append(pm_m[4]); dr_m_trmaj.append(100.0 * float((yt_m == tr_maj).mean()))
 
-        bw = build_row_boot_weights(len(yt), BOOT_SEED + 5200 + seed)
         dbw = dedup_date_mult[:, dedup_date_inv[te_idx]]
-        bo, _, _ = bootstrap_from_weights(yt, {"ET18": yp}, n_classes_dedup, all_labels_d, bw, tr_maj)
         dbo, _, _ = bootstrap_from_weights(yt, {"ET18": yp}, n_classes_dedup, all_labels_d, dbw, tr_maj)
-        dr_rb.append(bo["ET18"]); dr_db.append(dbo["ET18"])
+        dr_db.append(dbo["ET18"])
 
-        bw_m = build_row_boot_weights(len(yt_m), BOOT_SEED + 5300 + seed)
         dbw_m = dedup_date_mult[:, dedup_date_inv[te_idx_m]]
-        bm, _, _ = bootstrap_from_weights(yt_m, {"ET18": yp_m}, n_classes_dedup, dedup_temp_labels, bw_m, tr_maj)
         dbm, _, _ = bootstrap_from_weights(yt_m, {"ET18": yp_m}, n_classes_dedup, dedup_temp_labels, dbw_m, tr_maj)
-        dr_m_rb.append(bm["ET18"]); dr_m_db.append(dbm["ET18"])
+        dr_m_db.append(dbm["ET18"])
         print(f"dedup_random keep-229 seed={seed} done ({time.perf_counter()-t0:.1f}s)", flush=True)
 
     results.append(summarize_row(
         "dedup_random_70_30", f"all_{n_classes_dedup}_families", len(yt), n_classes_dedup, int(round(np.mean(dr_nd))),
-        dr_pts, dr_rb, dr_db, float(np.mean(dr_trmaj)), float(np.mean(dr_tmaj)),
+        dr_pts, dr_db, float(np.mean(dr_trmaj)), float(np.mean(dr_tmaj)),
     ))
     results.append(summarize_row(
         "dedup_random_70_30", f"matched_dedup_{len(dedup_temp_labels)}_fams", int(round(np.mean(dr_m_nr))),
-        len(dedup_temp_labels), int(round(np.mean(dr_m_nd))), dr_m_pts, dr_m_rb, dr_m_db,
+        len(dedup_temp_labels), int(round(np.mean(dr_m_nd))), dr_m_pts, dr_m_db,
         float(np.mean(dr_m_trmaj)), float(np.mean(dr_m_tmaj)),
     ))
 
@@ -324,17 +304,15 @@ def main() -> None:
         dd_preds.append(et.predict(X_te_dd[:, sel]).astype(np.int32))
         print(f"dedup_temporal keep-229 seed={seed} done ({time.perf_counter()-t0:.1f}s)", flush=True)
 
-    dd_rbw = build_row_boot_weights(len(y_te_dd), BOOT_SEED + 5555)
     dd_dbw, dd_nd = build_date_cluster_boot_weights(te_dd["_h_str"].to_numpy(), BOOT_SEED + 5666)
     dd_pts = [point_metrics(y_te_dd, yp, n_classes_dedup, dedup_temp_labels) for yp in dd_preds]
-    dd_rb, dd_db = [], []
+    dd_db = []
     for yp in dd_preds:
-        rb, _, _ = bootstrap_from_weights(y_te_dd, {"ET18": yp}, n_classes_dedup, dedup_temp_labels, dd_rbw, tr_maj_dd)
         db, _, _ = bootstrap_from_weights(y_te_dd, {"ET18": yp}, n_classes_dedup, dedup_temp_labels, dd_dbw, tr_maj_dd)
-        dd_rb.append(rb["ET18"]); dd_db.append(db["ET18"])
+        dd_db.append(db["ET18"])
     results.append(summarize_row(
         "dedup_temporal_le2016", "POOLED_2017_2020", len(y_te_dd), len(dedup_temp_labels), dd_nd,
-        dd_pts, dd_rb, dd_db, 100.0 * float((y_te_dd == tr_maj_dd).mean()), dd_pts[0][4],
+        dd_pts, dd_db, 100.0 * float((y_te_dd == tr_maj_dd).mean()), dd_pts[0][4],
     ))
 
     out_df = pd.DataFrame(results)
