@@ -20,15 +20,15 @@ Reproducible empirical evaluation of static Android malware family classificatio
 ├── real_device_audit.txt          # Raw date-string, intent-filter, and per-year family audit
 ├── requirements.txt               # Direct Python dependencies
 ├── requirements-lock.txt          # Exact pinned environment lock file
-├── results/                       # Tidy CSVs, PNG figures, text logs, and README_results.txt
+├── results/                       # Tidy CSVs, PNG figures, text logs, README_results.txt, and legacy/
 └── scripts/
     ├── inspect_kronodroid.py          # Raw schema dump & emulator vs. real_device diff
     ├── diagnose_kronodroid.py         # Consistency checks, null overlaps, SHA-256 dedup, date distributions
     ├── audit_real_device.py           # Raw date-string, intent-filter, and year-by-year family audit
     ├── step0_step1_prepare.py         # Step 0 date-cluster audit & Step 1 shared dataset cascade
-    ├── run_random_baseline.py         # Standalone 5-seed random 70/30 baseline + duplicate audit
-    ├── run_temporal_suite.py          # Temporal (<=2016 / <=2015), lookup-only, dedup, and 6/15/2018 sensitivity
-    ├── run_model_comparison.py        # 5-model comparison with row-level bootstrap CIs
+    ├── run_random_baseline.py         # [LEGACY] Earlier 5-seed random baseline -> results/legacy/
+    ├── run_temporal_suite.py          # [LEGACY] Earlier 5-seed temporal & <=2015 suite -> results/legacy/
+    ├── run_model_comparison.py        # [LEGACY] Earlier 5-seed, row-CI, pre-fix LightGBM -> results/legacy/
     ├── run_all.py                     # Single end-to-end reproduction script (CSVs, CIs, decomposition, PNGs)
     ├── run_family_matched_control.py  # Unified 10-seed family-matched shuffle control & paired gap CIs
     ├── run_229_sensitivity.py         # '2/29/2008' / Earliest==Highest audit & 10-seed ET18 sensitivity
