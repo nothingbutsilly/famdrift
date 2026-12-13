@@ -2,7 +2,7 @@
 
 Reproducible empirical evaluation of the `RFECV` + `ExtraTrees(18)` Android malware family classification pipeline under chronological splits, duplicate-vector leakage, and family-proportion shifts — **strictly a pipeline-level study on pre-extracted KronoDroid static features, not a test of MAPFam's API-package hypothesis** (KronoDroid provides no API-package columns or raw APKs).
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB.svg)](requirements-lock.txt) [![Tag v1.1.2](https://img.shields.io/badge/Tag-v1.1.2-0072B2.svg)](docs/FINAL_NUMBERS.md) [![Repo famdrift](https://img.shields.io/badge/GitHub-nothingbutsilly%2Ffamdrift-181717.svg)](https://github.com/nothingbutsilly/famdrift)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB.svg)](requirements-lock.txt) [![Tag v1.1.3](https://img.shields.io/badge/Tag-v1.1.3-0072B2.svg)](docs/FINAL_NUMBERS.md) [![Repo famdrift](https://img.shields.io/badge/GitHub-nothingbutsilly%2Ffamdrift-181717.svg)](https://github.com/nothingbutsilly/famdrift)
 
 ---
 
@@ -124,7 +124,7 @@ See [docs/LIMITATIONS.md](docs/LIMITATIONS.md) for the full, verbatim list of te
 
 ## Citation
 
-Machine-readable citation metadata are provided in [CITATION.cff](CITATION.cff) (`famdrift`, version `1.1.2`).
+Machine-readable citation metadata are provided in [CITATION.cff](CITATION.cff) (`famdrift`, version `1.1.3`).
 
 ---
 
@@ -138,4 +138,4 @@ Released under the MIT License; see [LICENSE](LICENSE) (`Copyright (c) 2026 noth
 
 This benchmark builds on the **KronoDroid** dataset (Guerra-Manzanares et al., *Computers & Security* 110, 2021; [`aleguma/kronodroid`](https://github.com/aleguma/kronodroid)), evaluates the static pipeline structure from **MAPFam** (Kumar et al., IEEE SIN 2021), and is motivated by **TESSERACT**'s argument for time-aware evaluation (Pendlebury et al., USENIX Security 2019); its constraints and AUT metric are not implemented here.
 
-*Provenance note: Analysis scripts and documentation were developed with AI coding assistants; every reported figure is deterministically reproducible from the committed scripts and CSVs.*
+*Provenance note: Analysis scripts and documentation were developed with AI coding assistants; every primary figure and summary row from [`run_all.py`](scripts/run_all.py) reproduced from a fresh clone within `0.005` pt (`54/56` rows of [`metrics_summary.csv`](results/metrics_summary.csv) identical; other scripts were not rerun in a fresh clone).*

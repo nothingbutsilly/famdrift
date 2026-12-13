@@ -61,7 +61,7 @@ Complete inventory of all files in `famdrift` (`results/`, `results/audits/`, `r
 |---|---|---|---|
 | [README.md](../README.md) | Repository overview, key findings, figures, pipeline diagram & quickstart | Manual documentation | documentation |
 | [LICENSE](../LICENSE) | MIT license (`Copyright (c) 2026 nothingbutsilly`) | Manual legal file | config |
-| [CITATION.cff](../CITATION.cff) | Citation File Format (`famdrift`, `v1.1.2`, `nothingbutsilly`) | Manual citation metadata | documentation |
+| [CITATION.cff](../CITATION.cff) | Citation File Format (`famdrift`, `v1.1.3`, `nothingbutsilly`) | Manual citation metadata | documentation |
 | [.gitignore](../.gitignore) | Ignores `.venv/`, `data/*` (except `data/README.md`), `__pycache__/` | Manual git config | config |
 | [requirements.txt](../requirements.txt) | Direct top-level Python package requirements | Manual dependency list | config |
 | [requirements-lock.txt](../requirements-lock.txt) | Exact pinned Python `3.12` environment lockfile (`20` packages) | `uv pip freeze` | config |
