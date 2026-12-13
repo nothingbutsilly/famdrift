@@ -4,8 +4,9 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 
-# Datasets & external clones (re-download via setup instructions)
-data/
+# Datasets & external clones (re-download via data/README.md)
+data/*
+!data/README.md
 
 # OS / editor artifacts
 .DS_Store

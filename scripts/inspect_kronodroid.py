@@ -6,7 +6,7 @@ import pandas as pd
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data" / "kronodroid"
-OUT_PATH = BASE_DIR / "kronodroid_columns_raw.txt"
+OUT_PATH = BASE_DIR / "results" / "audits" / "kronodroid_columns_raw.txt"
 
 DATASETS = {
     "emulator_malware": DATA_DIR / "emulator" / "emu_malware_v1.zip",
@@ -73,6 +73,7 @@ def main() -> None:
         lines.append("")
 
     report = "\n".join(lines)
+    OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     OUT_PATH.write_text(report, encoding="utf-8")
     print(f"Wrote raw inspection report to {OUT_PATH} ({len(lines)} lines)")
 

@@ -2,6 +2,7 @@
 Source: A. Guerra-Manzanares, H. Bahsi, and S. Nomm, "KronoDroid: Time-based Hybrid-featured
 Dataset for Effective Android Malware Detection and Characterization," Computers & Security
 110 (2021) 102399 (extracted from Guerra-Manzanares 2022 TalTech PhD thesis Appendix 4).
+Status: Quoted from a thesis extract; journal PDF verification pending.
 Note: Exact CSV column names (EarliestModDate, HighestModDate, FirstModDate, LastModDate,
 MalFamily, TotalIntentFilters, NrInt*, nr_custom, total_perm) are "not found" verbatim in
 the paper; the paper uses readable feature names in Section 4.3.3 / Table 7.

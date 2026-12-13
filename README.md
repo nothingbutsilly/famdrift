@@ -1,53 +1,117 @@
-# Android Malware Family Drift
+# famdrift
 
-Reproducible empirical evaluation of static Android malware family classification pipelines (starting with the `RFECV` + `ExtraTree` pipeline from **MAPFam**, Kumar et al., IEEE SIN 2021) under chronological splits, duplicate-sample leakage, and severe class imbalance using pre-extracted **KronoDroid** feature datasets.
+Reproducible empirical evaluation of the `RFECV` + `ExtraTrees(18)` Android malware family classification pipeline under chronological splits, duplicate-vector leakage, and family-proportion shifts — **strictly a pipeline-level study on pre-extracted KronoDroid static features, not a test of MAPFam's API-package hypothesis** (KronoDroid provides no API-package columns or raw APKs).
 
-> **Scope & Safety Notice:** This repository is a **pipeline-level study** evaluating static permission, intent-filter, and manifest-metadata features in KronoDroid (`aleguma/kronodroid`), **not** a test of MAPFam's API-package hypothesis (KronoDroid provides no API-package columns or raw APKs). No raw APK files or live malware binaries are downloaded or executed. Results and figures are archived under `results/`.
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB.svg)](requirements-lock.txt) [![Tag v1.1.0](https://img.shields.io/badge/Tag-v1.1.0-0072B2.svg)](docs/FINAL_NUMBERS.md)
 
-## Scope and Limitations
-- **Unequal hyperparameter tuning across models:** LightGBM uses `learning_rate=0.02, n_estimators=250, num_leaves=31, min_child_samples=20, colsample_bytree=0.8` selected via 3-fold cross-validation on the training split (`<=2016`) after default settings collapsed (`29.35%` train accuracy). `ExtraTreesClassifier(18)`, `RandomForestClassifier(100)`, and `XGBoost(100)` use defaults; therefore, cross-model comparisons are not equally tuned baselines, and `ET(18)` is not the highest-scoring model in random (`RF100` is `+0.6` pts) or dedup-random (`LightGBM`/`RF100`/`XGBoost` are `+2.0` to `+2.7` pts).
-- **Family-matched dedup evaluation (headline gap):** The `(172-vector, MalFamily)` deduplicated random split spans `66` families (`54.04%` Acc, `39.12%` Macro-F1 `[36.42, 40.47]` date CI), whereas the deduplicated temporal test set (`2017–2020`) contains `35` present families (`26.41%` Acc, `7.58%` Macro-F1 `[7.03, 11.11]`). `results/metrics_summary.csv` and `results/decomposition_et18.csv` report both `all_66_families` and `matched_dedup_35_fams` (`54.76%` Acc -> `26.41%`, a **`28.35`-pt** matched-dedup gap). Pooled chronological accuracy (`28.07%`, Macro-F1 `21.56%` `[14.73, 24.48]`) is dominated by `SMSreg` (`4,586/8,921` rows from `370` vectors; `41.37%` excluding `SMSreg`), and per-window `ET18` spans `15.72%` (`2017`), `44.12%` (`2018`), and `20.90%` (`2019–2020`).
-- **Weak feature signal and cross-family collisions:** The `172` mapped static features lack API-package/bytecode signals, and many `2017–2020` vectors collide identically with vectors assigned to *other* families in `<=2016` (for example, all `27` novel `2017+` vectors of `Robtes` match other training families, giving `0%` temporal recall across all five models). Dedup-random accuracy (`54.0%` on 66 families for `ET18`) is consistent with both low feature discriminability and chronological shift.
-- **APK-internal timestamps (`HighestModDate`), `'2/29/2008'` sensitivity, and `'6/15/2018'` cluster:** KronoDroid's public CSV omits VirusTotal/in-the-wild first-seen dates and relies on file modification timestamps inside the APK (`HighestModDate`). Invalid/out-of-range dates (`'1980-00-00'`, 1980, >2020) and `'2/29/2008'` (`898` raw rows vs. `70` for all other 2008 dates combined, predating Android 1.0, and spanning `47` labeled families led by `324` `Locker/SLocker Ransomware`, `126` `FakeApp`, `118` `Waps/Simhosy`, `49` `SMSreg`, and `37` `BankBot`) were removed empirically (`859` dropped at Step 4 after `6` null-family and `33` manifest-null rows). (Across all `2,857` unique raw `HighestModDate` strings, `546` clusters have `n >= 20`, with `63/546` having `Earliest == Highest >= 85%`; `49.69%` of all raw rows have equal dates, so equal dates do not discriminate `'2/29/2008'`.) Keeping `'2/29/2008'` yields `68` families (`SmForw`, `14 -> 27` in `<=2016`) and pooled `ET18` accuracy `32.28%` (`SD = 9.92%`) against `28.07%` main (`39.85%` vs. `41.37%` excluding `SMSreg`), while the matched-dedup gap is `27.79` pts against `28.35` (`results/sensitivity_keep_2_29_2008.csv`). Separately, `'6/15/2018'` contributes `581 / 8,921` (`6.51%`) pooled temporal test rows across `21` shared families (`572/581` with `EarliestModDate == '1/1/1980'`), including `6` families absent from all other test dates (`results/round2_item2_item6_audit.txt`). Evaluating three pooled scenarios (`results/round3_615_scenarios.csv`) shows that for `ET18`, dropping those `6` exclusive families (`38 -> 32` families, keeping `'6/15/2018'`) lowers Macro-F1 from `21.56%` to `19.87%` (`-1.70` pts; Acc `28.07% -> 27.49%`), whereas removing `'6/15/2018'` from the `32` shared families lowers Macro-F1 further to `15.09%` (`-4.78` pts; Acc `27.49% -> 26.10%`), with the same larger `B -> C` drop (`-4.67` to `-5.79` pts MF1) across all five models.
-- **Date-clustered bootstrap CIs only (row CIs dropped), three-CIs convention, `ET18` CI caveat, and upward Macro-F1 bias:** All CSVs and error bars report `HighestModDate`-clustered percentile bootstrap 95% CIs (`B=1000`) of the 10-seed ensemble mean (averaging the 10 seeds within each shared date-cluster replicate `b`; between-seed SD is excluded and tabulated separately). Consequently, **`ET18` CIs exclude between-seed tree-sampling variance** (for example, `ET18_all172` spans `25.0–68.2%` across seeds `42–51`, `SD = 14.34%`, whereas its date CI is `[30.99, 38.32]`); cite **`ET500_all172`** (`30.11 ± 0.99% [24.21, 36.24]`, Kappa `14.81 ± 1.06% [6.05, 24.05]`, Macro-F1 `23.73 ± 0.24% [16.01, 26.49]`, `40.91 ± 1.26% [35.40, 45.91]` excl. `SMSreg`) as the variance-stabilized reference alongside `ET18`. Where the same point estimate appears in multiple CSVs (`ET18` `POOLED_2017_2020`: `[22.88, 33.58]` in `results/metrics_summary.csv`, `[22.54, 33.67]` in `results/family_matched_control_summary.csv`, and `[22.69, 33.87]` in `results/round3_615_scenarios.csv` due to independent `BOOT_SEED` offsets `+777`, `+888`, `+6150`), **only the `results/metrics_summary.csv` CI is canonical** (see `FINAL_NUMBERS.md`). Row-level CIs were dropped because same-date near-duplicate campaigns violate i.i.d. sampling and independent per-seed row draws shrank CI width by ~$\sqrt{10}$. For Macro-F1, bootstrap resamples restrict `present` per draw to `present_labels[row_sums[present_labels] > 0]` so omitted rare families are excluded rather than injected as `0.0`. Percentile Macro-F1 CIs are biased upward when rare `0%`-F1 classes drop out of a resample; in `results/metrics_summary.csv`, `7` rows have their point estimate in the bottom quarter of the CI: `2018_excl_6_15_2018` (`ET18` `21.16 [20.45, 26.56]`, `ET18_bal` `26.18 [24.90, 32.02]`, `RF100` `23.79 [22.77, 29.47]`, `XGBoost` `22.28 [20.97, 27.80]`), `POOLED_2017_2020_excl_6_15_2018` (`ET18` `15.09 [14.39, 18.26]`, `RF100` `16.39 [15.32, 19.87]`), and `dedup_temporal_le2016` (`ET18` `7.58 [7.03, 11.11]`), alongside `5` control rows (`shuffled` all/excl. `SMSreg`, `dedup_temporal` all/excl. `SMSreg`, `dedup_shuffled` all) and `1` sensitivity row (`dedup_temporal_le2016` `8.29 [7.49, 11.84]`).
-- **RFECV inner CV, `ET(18)` vs. `ET(500)` tree noise, and effective sample sizes:** Effective sample sizes are far smaller than raw row counts (`8,921` pooled temporal test rows come from `1,472` unique feature vectors and `615` unique dates). RFECV's random-fold CV over duplicate-heavy `<=2016` training rows plateaus near `~83–84%` from ~27 features onward—aligning with random-split test accuracy (`84.8%`) rather than detecting the temporal drop. An all-172 no-RFECV `ET18` baseline gives `34.64 ± 14.34%` pooled accuracy across 10 seeds (`46.43%` on seed 42, identical to time-ordered CV's `n_sel=172` probe; `42.18 ± 2.82%` excluding `SMSreg`), and time-ordered expanding CV across seeds `42–46` averages `32.62 ± 9.93%` (`41.11 ± 2.13%` excluding `SMSreg`), showing seed 42's `46.43%` jump reflects `ET18` `SMSreg` split variance while time-ordered CV mainly calibrates the inner-CV score (`43.7–45.4%` vs. `83.4%`; `results/round2_item2_item6_audit.txt`). Comparing `ET(18)` vs. `ET(500)` on all 172 features (`results/round3_et500_vs_et18.csv`) collapses 10-seed accuracy SD by `14.5×` (`34.64 ± 14.34%` -> `30.11 ± 0.99%`; `SMSreg` correct `1262.2 ± 1240.8` -> `912.7 ± 75.8`), confirming the seed variance is `18`-tree sampling noise on `SMSreg`.
-- **Unified family-matched & date-grouped shuffle controls (`scripts/run_family_matched_control.py`, `scripts/run_round3_experiments.py`):** Under the 10-seed (`42–51`), `66`-family dedup (`FakeNotify` dropped), matched-35, Kappa, and `HighestModDate`-clustered CI protocol (`ET18`): holding per-family chronological `(n_train, n_test)` fixed at the row level gives `41.81%` (`dedup_shuffled`, `[39.21, 44.51]`) vs. `26.41%` (`dedup_temporal`, `[22.01, 30.43]` canonical), leaving a `15.40`-pt gap (`[11.76, 18.84]`; `20.39` pts excluding `SMSreg`) labeled `chronological + date-cluster effects` (`12.95 + 15.40 = 28.35`). Assigning whole `HighestModDate` clusters to train or test (`results/date_grouped_ladder.csv`) drops undeduplicated (`full`) `shuffled` from `82.48%` to `66.68 ± 12.60%` (`[63.63, 70.02]`, `seen_pct` `79.89% -> 37.00%`), which is dominated by `SMSreg`: excluding `SMSreg`, `date_grouped_shuffled` reaches **`74.86 ± 1.66%` (`[71.58, 77.66]`**, Kappa `69.75 ± 2.00% [66.07, 72.99]`, MF1 `47.21 ± 4.61% [44.14, 49.73]`), forming the `SMSreg`-excluded ladder `79.52%` (`shuffled`) -> `74.86%` (`date_grouped_shuffled`, `-4.66` pts) -> `41.37%` (`temporal`, `-33.49` pts). On deduplicated data, `dedup_date_grouped_shuffled` reaches `44.10%` (`[41.54, 46.56]`, `20.50%` MF1) vs. `26.41%` `dedup_temporal`, isolating a **`17.69`-pt `time-ordered split effect`** (not "concept drift"; cross-family/new-family vector collisions remain in that bundle).
+---
 
-## Repository Layout
-```text
-├── FINAL_NUMBERS.md               # Canonical citation table (point estimates, date CIs, CSVs, commits)
-├── kronodroid_columns_raw.txt     # Raw schema, dtypes, and null counts (emulator & real_device)
-├── real_device_audit.txt          # Raw date-string, intent-filter, and per-year family audit
-├── requirements.txt               # Direct Python dependencies
-├── requirements-lock.txt          # Exact pinned environment lock file
-├── results/                       # Tidy CSVs, PNG figures, text logs, README_results.txt, and legacy/
-└── scripts/
-    ├── inspect_kronodroid.py          # Raw schema dump & emulator vs. real_device diff
-    ├── diagnose_kronodroid.py         # Consistency checks, null overlaps, SHA-256 dedup, date distributions
-    ├── audit_real_device.py           # Raw date-string, intent-filter, and year-by-year family audit
-    ├── step0_step1_prepare.py         # Step 0 date-cluster audit & Step 1 shared dataset cascade
-    ├── run_random_baseline.py         # [LEGACY] Earlier 5-seed random baseline -> results/legacy/
-    ├── run_temporal_suite.py          # [LEGACY] Earlier 5-seed temporal & <=2015 suite -> results/legacy/
-    ├── run_model_comparison.py        # [LEGACY] Earlier 5-seed, row-CI, pre-fix LightGBM -> results/legacy/
-    ├── run_all.py                     # Single end-to-end reproduction script (CSVs, CIs, decomposition, PNGs)
-    ├── run_family_matched_control.py  # Unified 10-seed family-matched shuffle control & paired gap CIs
-    ├── run_229_sensitivity.py         # '2/29/2008' / Earliest==Highest audit & 10-seed ET18 sensitivity
-    ├── run_sanity_checks.py           # Train label-consistency ceilings & seed-42 RFECV inner-CV probe
-    ├── run_round2_diagnostics.py      # All-172 no-RFECV baseline, seeds 42-46 time-CV, & 6/15/2018 audit
-    └── run_round3_experiments.py      # ET500 vs ET18, date-grouped control & ladder, & 6/15/2018 scenarios
+## TL;DR
+
+On KronoDroid's real-device static features (`38,434` filtered samples across `67` families), `ET(18)` drops from `84.83%` under a random 70/30 split to `28.07%` pooled over `2017–2020`, with `22.20` pts (`39.1%`) of that drop coming from reduced seen-vector duplicate shortcut lift and `34.55` pts (`60.9%`) from lower unseen-vector accuracy (`56.98% -> 22.42%`). Matching test families across deduplicated splits leaves a `28.35`-pt drop (`54.76% -> 26.41%`), of which `12.95` pts come from family-proportion shifts, `+2.29` pts from date-cluster grouping, and **`17.69` pts from a time-ordered split effect** (not pure concept drift, since cross-family feature collisions and batch artifacts remain). Pooled `ET(18)` estimates also carry severe tree-sampling noise (`SD = 14.34%` without `RFECV` on `SMSreg`), which collapses to `0.99%` SD under `ET(500)` (`30.11%`).
+
+---
+
+## Key Findings
+
+All values below come directly from [FINAL_NUMBERS.md](docs/FINAL_NUMBERS.md) (10 seeds `42–51`, canonical `HighestModDate`-clustered 95% CIs; `†` marks Macro-F1 values in the bottom quarter of an upward-biased percentile bootstrap CI).
+
+| Finding | Number | Figure |
+|---|---|---|
+| Random vs. dedup-matched vs. time-ordered `ET(18)` accuracy | `84.83% [83.36, 86.23]` -> `54.76% [53.06, 56.49]` -> `26.41% [22.01, 30.43]` (`POOLED 28.07%`) | [Fig. 1](docs/figures/fig1_et18_regimes.png) |
+| Four-step matched-35 dedup ladder | `54.76%` -> `41.81%` (`-12.95` fams) -> `44.10%` (`+2.29` dates) -> `26.41%` (`-17.69` time-ordered split effect) | [Fig. 2](docs/figures/fig2_dedup_ladder.png) |
+| `ET(18)` vs. `ET(500)` tree-sampling noise (all 172 features) | `ET18_all172` `34.64 ± 14.34%` (do not cite alone) vs. `ET500_all172` `30.11 ± 0.99% [24.21, 36.24]` | [Fig. 3](docs/figures/fig3_et18_vs_et500_variance.png) |
+| `'6/15/2018'` batch effect on pooled Macro-F1 (`ET18`) | Scenario A `21.56%` (`38` fams) -> B `19.87%` (`32` fams) -> C `15.09%`† (`32` fams, excl. `6/15/18`) | [Fig. 4](docs/figures/fig4_june15_scenarios.png) |
+| `SMSreg` share drives pooled accuracy & instability | `SMSreg` = `51.41%` of pooled test (`70.82%` in `2017`); excl. `SMSreg` `ET18` = `41.37% [36.35, 45.57]` | [Fig. 5](docs/figures/fig5_top3_family_share.png) |
+| Date-grouped full-row control excluding `SMSreg` (`ET18`) | `79.52% [76.96, 81.76]` (`shuffled`) -> `74.86% [71.58, 77.66]` (`date_grouped`) -> `41.37%` (`temporal`) | [Fig. 1](docs/figures/fig1_et18_regimes.png) |
+
+---
+
+## Figures
+
+![Horizontal bar chart comparing ET18 accuracy across random, deduplicated, SMSreg-excluded, and time-ordered KronoDroid splits with 95% date-clustered confidence intervals](docs/figures/fig1_et18_regimes.png)
+
+![Bar chart showing the four-step decomposition of the 28.35-point matched-35 deduplicated gap from 54.76% random to 41.81% row-shuffled, 44.10% date-grouped shuffled, and 26.41% time-ordered](docs/figures/fig2_dedup_ladder.png)
+
+![Two-panel comparison of ET18 vs ET500 mean accuracy and +/- 1 SD on all 172 features for pooled 2017-2020 and SMSreg-excluded subsets alongside 95% date-clustered confidence intervals](docs/figures/fig3_et18_vs_et500_variance.png)
+
+![Grouped bar chart comparing ET18 accuracy and Macro-F1 across 6/15/2018 batch-removal scenarios A, B, and C, showing a 4.78-point Macro-F1 drop when removing 6/15/2018 rows from the 32 shared families](docs/figures/fig4_june15_scenarios.png)
+
+![Stacked bar chart showing top-3 malware family composition per window from Train <=2016 and Random 30% through 2017, 2018, 2019-2020, and Pooled 2017-2020, highlighting SMSreg dominance post-2016](docs/figures/fig5_top3_family_share.png)
+
+---
+
+## Pipeline Overview
+
+```mermaid
+flowchart LR
+    A["Raw KronoDroid real_malware_v1.csv<br/>(41,382 rows)"] --> B["Clean & Family Filter<br/>(drop null family/manifest, <=1980/>2020, 2/29/2008;<br/>keep >=20 samples in <=2016 -> 38,434 rows, 67 fams)"]
+    B --> C["172 Static Features<br/>(6 manifest counts + 166 permissions;<br/>no API packages or syscalls)"]
+    C --> D["Splits & Controls (10 seeds 42..51)<br/>Random 70/30, Temporal <=2016 -> 2017-2020,<br/>Dedup Matched-35, Row & Date-Grouped Shuffles"]
+    D --> E["Train-Only RFECV + 5 Models<br/>(ET18, ET18_bal, RF100, LightGBM, XGBoost;<br/>plus ET500 all-172 reference)"]
+    E --> F["Canonical Metrics & 95% Date CIs<br/>(Accuracy, Kappa, Macro-F1 present, a_u / s lift;<br/>HighestModDate bootstrap B=1000)"]
 ```
 
+---
+
 ## Quickstart
-1. Create a Python 3.12 virtual environment and install locked dependencies:
-   ```powershell
-   uv venv .venv --python 3.12
-   uv pip install --python .venv\Scripts\python.exe -r requirements-lock.txt
-   ```
-2. Clone the KronoDroid dataset into `data/kronodroid`:
-   ```powershell
-   git clone --depth 1 https://github.com/aleguma/kronodroid.git data/kronodroid
-   ```
-3. Run the complete pipeline:
-   ```powershell
-   .venv\Scripts\python.exe scripts\run_all.py
-   ```
+
+Clone [aleguma/kronodroid](https://github.com/aleguma/kronodroid) into `data/kronodroid` (no raw data or APKs are redistributed; see [data/README.md](data/README.md)). Logged runtime for the full 10-seed [`run_all.py`](scripts/run_all.py) suite is **`4,822.4s` (~80.4 min)**; [`run_round3_experiments.py`](scripts/run_round3_experiments.py) takes **`2,952.7s` (~49.2 min)**; [`run_round2_diagnostics.py`](scripts/run_round2_diagnostics.py) takes **`419.1s` (~7.0 min)**; [`make_readme_figures.py`](scripts/make_readme_figures.py) takes **`< 5s`** from existing CSVs. See [docs/REPRODUCING.md](docs/REPRODUCING.md) for all scripts.
+
+### Windows (PowerShell)
+```powershell
+uv venv .venv --python 3.12
+uv pip install --python .venv\Scripts\python.exe -r requirements-lock.txt
+git clone --depth 1 https://github.com/aleguma/kronodroid.git data/kronodroid
+.venv\Scripts\python.exe scripts\run_all.py
+```
+
+### Linux / macOS (`bash`)
+```bash
+uv venv .venv --python 3.12
+uv pip install --python .venv/bin/python -r requirements-lock.txt
+git clone --depth 1 https://github.com/aleguma/kronodroid.git data/kronodroid
+.venv/bin/python scripts/run_all.py
+```
+
+---
+
+## Repository Layout
+
+- [docs/](docs/FINAL_NUMBERS.md) — [FINAL_NUMBERS.md](docs/FINAL_NUMBERS.md) (canonical citation table), [METHODS.md](docs/METHODS.md), [LIMITATIONS.md](docs/LIMITATIONS.md), [GLOSSARY.md](docs/GLOSSARY.md), [REPRODUCING.md](docs/REPRODUCING.md), and compact [figures/](docs/figures/fig1_et18_regimes.png).
+- [results/](results/INDEX.md) — Canonical CSVs, diagnostic audits under [audits/](results/audits/kronodroid_columns_raw.txt), full-resolution 300-DPI figures, and superseded 5-seed logs quarantined in [legacy/](results/legacy/LEGACY.md) (complete inventory in [results/INDEX.md](results/INDEX.md)).
+- [scripts/](scripts/run_all.py) — End-to-end 10-seed benchmark ([run_all.py](scripts/run_all.py)), shared cascade ([step0_step1_prepare.py](scripts/step0_step1_prepare.py)), controls/sensitivity ([run_family_matched_control.py](scripts/run_family_matched_control.py), [run_229_sensitivity.py](scripts/run_229_sensitivity.py), [run_round2_diagnostics.py](scripts/run_round2_diagnostics.py), [run_round3_experiments.py](scripts/run_round3_experiments.py), [run_sanity_checks.py](scripts/run_sanity_checks.py)), and README figure script ([make_readme_figures.py](scripts/make_readme_figures.py)).
+- [data/](data/README.md) — Setup guide ([data/README.md](data/README.md)); upstream clones remain gitignored.
+- Metadata — [CITATION.cff](CITATION.cff), [LICENSE](LICENSE), [requirements.txt](requirements.txt), and [requirements-lock.txt](requirements-lock.txt).
+
+---
+
+## Limitations
+
+See [docs/LIMITATIONS.md](docs/LIMITATIONS.md) for the full, verbatim list of technical caveats:
+
+1. **Pipeline-only scope & unequal tuning:** Evaluates `RFECV` + `ExtraTrees(18)` on `172` static features without API packages; `LightGBM` was tuned on train-only CV after default collapse while tree baselines use defaults ([METHODS.md](docs/METHODS.md)).
+2. **Time-ordered split effect, not pure drift:** The `17.69`-pt deduplicated gap after family-matched and date-grouped shuffling bundles evolving families, cross-family vector collisions (`0%` `Robtes` recall), and sampling differences ([GLOSSARY.md](docs/GLOSSARY.md)).
+3. **`ET(18)` CI understatement & canonical three-CIs rule:** `ET18` date CIs exclude tree-sampling seed noise (`ET18_all172` `SD = 14.34%`); always pair `ET(18)` with `ET500_all172` (`SD = 0.99%`) and quote only [metrics_summary.csv](results/metrics_summary.csv) CIs where `BOOT_SEED` offsets differ slightly ([FINAL_NUMBERS.md](docs/FINAL_NUMBERS.md)).
+4. **`†` Upward Macro-F1 CI bias & date artifacts:** Rare `0%`-F1 class dropouts inflate percentile bootstrap Macro-F1 CIs (`†` rows), `'2/29/2008'` was empirically excluded (sensitivity `32.28%` vs. `28.07%`), and `'6/15/2018'` lifts pooled Macro-F1 from `15.09%`† to `21.56%` ([LIMITATIONS.md](docs/LIMITATIONS.md)).
+5. **Literature verification status:** KronoDroid timestamp and family-labeling definitions in [kronodroid_literature_check.txt](results/kronodroid_literature_check.txt) are quoted from a thesis extract; journal PDF verification pending.
+
+---
+
+## Citation
+
+Machine-readable citation metadata are provided in [CITATION.cff](CITATION.cff) (`famdrift`, version `1.1.0`).
+
+---
+
+## License
+
+Released under the MIT License; see [LICENSE](LICENSE) (`Copyright (c) 2026 nothingbutsilly`).
+
+---
+
+## Acknowledgements
+
+This benchmark builds on the **KronoDroid** dataset (Guerra-Manzanares et al., *Computers & Security* 110, 2021; [`aleguma/kronodroid`](https://github.com/aleguma/kronodroid)), evaluates the static pipeline structure from **MAPFam** (Kumar et al., IEEE SIN 2021), and follows chronological-vs-random evaluation principles highlighted by **TESSERACT** (Pendlebury et al., USENIX Security 2019).
+
+*Provenance note: Analysis scripts and documentation were developed with AI coding assistants; every reported figure is deterministically reproducible from the committed scripts and CSVs.*

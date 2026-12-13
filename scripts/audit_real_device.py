@@ -11,7 +11,7 @@ import pandas as pd
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 ZIP_PATH = BASE_DIR / "data" / "kronodroid" / "real_device" / "real_malware_v1.zip"
-OUT_PATH = BASE_DIR / "real_device_audit.txt"
+OUT_PATH = BASE_DIR / "results" / "audits" / "real_device_audit.txt"
 
 MANIFEST_COLS = [
     "Activities", "NrIntServices", "NrIntServicesActions",
@@ -189,6 +189,7 @@ def main() -> None:
     lines.append(pivot.to_string())
 
     report = "\n".join(lines)
+    OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     OUT_PATH.write_text(report, encoding="utf-8")
     print(f"Wrote audit report to {OUT_PATH} ({len(lines)} lines)")
 
