@@ -138,6 +138,15 @@ def fig2_dedup_ladder(ms: pd.DataFrame, fc: pd.DataFrame, dg: pd.DataFrame, lad:
     ax.set_title("Four-Step Decomposition of the 28.35-pt Matched-35 Dedup Gap")
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
+    fig.text(
+        0.5,
+        -0.04,
+        "Note: Macro-F1 moves the other way in step 3 (24.13 -> 20.50); CIs overlap (Robtes/Airpush composition mismatch applies).",
+        ha="center",
+        va="top",
+        fontsize=8.4,
+        color="#475569",
+    )
     save_fig(fig, "fig2_dedup_ladder.png")
 
 
@@ -177,7 +186,7 @@ def fig3_et18_vs_et500(r3e: pd.DataFrame) -> None:
 
     axes[0].set_ylabel("Accuracy (%) — No RFECV, All 172 Features")
     axes[1].legend(loc="upper right", fontsize=8.3, frameon=True, facecolor="#FFFFFF", edgecolor="#CBD5E1")
-    fig.suptitle("Tree-Sampling Noise: ET(18) vs. ET(500) (mean +/- SD; no per-seed rows in CSV)", fontsize=11.5, fontweight="bold", y=1.02)
+    fig.suptitle("Tree-Sampling Noise: ET(18) vs. ET(500) (10-seed mean +/- SD)", fontsize=11.5, fontweight="bold", y=1.02)
     save_fig(fig, "fig3_et18_vs_et500_variance.png")
 
 
@@ -212,7 +221,7 @@ def fig4_june15_scenarios(ms: pd.DataFrame, r3s: pd.DataFrame) -> None:
         suf = "†" if xi == 2 else ""
         ax.text(xi + w / 2, mf1_m[xi] + mf1_hi[xi] + 1.0, f"{mf1_m[xi]:.2f}%{suf}", ha="center", va="bottom", fontsize=8.8, fontweight="bold")
 
-    ax.text(0.55, 39.2, "-1.70 pts MF1\n(6 excl. fams out)", ha="center", va="center", fontsize=8.3, bbox=dict(boxstyle="round,pad=0.24", facecolor="#F8FAFC", edgecolor="#CBD5E1"))
+    ax.text(0.55, 39.2, "-1.7 pts MF1\n(6 excl. fams out)", ha="center", va="center", fontsize=8.3, bbox=dict(boxstyle="round,pad=0.24", facecolor="#F8FAFC", edgecolor="#CBD5E1"))
     ax.text(1.75, 39.2, "-4.78 pts MF1\n(6/15/18 batch out)", ha="center", va="center", fontsize=8.3, bbox=dict(boxstyle="round,pad=0.24", facecolor="#F8FAFC", edgecolor="#CBD5E1"))
 
     ax.set_xticks(x)
@@ -235,7 +244,16 @@ def fig5_top3_family_share(t3: pd.DataFrame) -> None:
         ("temporal_2019_2020", "2019-2020\n(n=456)"),
         ("temporal_POOLED_2017_2020", "Pooled 17-20\n(n=8,921)"),
     ]
-    sms, malap, agent, other_top3, rest = [], [], [], [], []
+    series_defs = [
+        ("SMSreg", "SMSreg (Top-3)", C_VERMILION, "#FFFFFF"),
+        ("Malap", "Malap (Top-3)", C_BLUE, "#FFFFFF"),
+        ("Agent", "Agent (Top-3)", C_GREEN, "#FFFFFF"),
+        ("Airpush/StopSMS", "Airpush/StopSMS (Top-3)", C_ORANGE, C_DARK),
+        ("Boxer", "Boxer (Top-3)", C_SKY, C_DARK),
+        ("MobiDash", "MobiDash (Top-3)", C_PURPLE, "#FFFFFF"),
+    ]
+    data = {k: [] for k, _, _, _ in series_defs}
+    rest = []
     labels = []
     for key, lbl in order:
         r = t3[t3["window"] == key].iloc[0]
@@ -245,43 +263,37 @@ def fig5_top3_family_share(t3: pd.DataFrame) -> None:
             str(r["top2_family"]): float(r["top2_share_pct"]),
             str(r["top3_family"]): float(r["top3_share_pct"]),
         }
-        v_sms = fam_shares.pop("SMSreg", 0.0)
-        v_mal = fam_shares.pop("Malap", 0.0)
-        v_ag = fam_shares.pop("Agent", 0.0)
-        v_ot = sum(fam_shares.values())
-        v_re = max(0.0, 100.0 - (v_sms + v_mal + v_ag + v_ot))
-        sms.append(v_sms)
-        malap.append(v_mal)
-        agent.append(v_ag)
-        other_top3.append(v_ot)
-        rest.append(v_re)
+        top3_total = 0.0
+        for fam, _, _, _ in series_defs:
+            val = fam_shares.get(fam, 0.0)
+            data[fam].append(val)
+            top3_total += val
+        rest.append(max(0.0, 100.0 - top3_total))
 
-    fig, ax = plt.subplots(figsize=(8.8, 4.5))
+    fig, ax = plt.subplots(figsize=(9.0, 4.7))
     x = np.arange(len(order))
-    sms_a, mal_a, ag_a, ot_a, re_a = map(np.array, (sms, malap, agent, other_top3, rest))
+    bottom = np.zeros(len(order), dtype=float)
 
-    ax.bar(x, sms_a, width=0.58, color=C_VERMILION, edgecolor=C_DARK, linewidth=0.6, label="SMSreg (when Top-3)")
-    ax.bar(x, mal_a, width=0.58, bottom=sms_a, color=C_BLUE, edgecolor=C_DARK, linewidth=0.6, label="Malap (when Top-3)")
-    ax.bar(x, ag_a, width=0.58, bottom=sms_a + mal_a, color=C_GREEN, edgecolor=C_DARK, linewidth=0.6, label="Agent (when Top-3)")
-    ax.bar(x, ot_a, width=0.58, bottom=sms_a + mal_a + ag_a, color=C_ORANGE, edgecolor=C_DARK, linewidth=0.6, label="Other Top-3 (Airpush / Boxer / MobiDash)")
-    ax.bar(x, re_a, width=0.58, bottom=sms_a + mal_a + ag_a + ot_a, color="#E2E8F0", edgecolor=C_DARK, linewidth=0.6, label="All remaining families")
+    for fam, legend_lbl, col, txt_col in series_defs:
+        vals = np.array(data[fam], dtype=float)
+        ax.bar(x, vals, width=0.58, bottom=bottom, color=col, edgecolor=C_DARK, linewidth=0.6, label=legend_lbl)
+        for xi, v in enumerate(vals):
+            if v >= 5.0:
+                ax.text(xi, bottom[xi] + v / 2.0, f"{v:.1f}%", ha="center", va="center", fontsize=8.0, color=txt_col, fontweight="bold")
+        bottom = bottom + vals
 
-    for xi in x:
-        if sms_a[xi] >= 10:
-            ax.text(xi, sms_a[xi] / 2.0, f"{sms_a[xi]:.1f}%", ha="center", va="center", fontsize=8.5, color="#FFFFFF", fontweight="bold")
-        if mal_a[xi] >= 10:
-            ax.text(xi, sms_a[xi] + mal_a[xi] / 2.0, f"{mal_a[xi]:.1f}%", ha="center", va="center", fontsize=8.2, color="#FFFFFF", fontweight="bold")
-        if ag_a[xi] >= 10:
-            ax.text(xi, sms_a[xi] + mal_a[xi] + ag_a[xi] / 2.0, f"{ag_a[xi]:.1f}%", ha="center", va="center", fontsize=8.2, color="#FFFFFF", fontweight="bold")
-        if ot_a[xi] >= 12:
-            ax.text(xi, sms_a[xi] + mal_a[xi] + ag_a[xi] + ot_a[xi] / 2.0, f"{ot_a[xi]:.1f}%", ha="center", va="center", fontsize=8.3, color=C_DARK, fontweight="bold")
+    re_a = np.array(rest, dtype=float)
+    ax.bar(x, re_a, width=0.58, bottom=bottom, color="#E2E8F0", edgecolor=C_DARK, linewidth=0.6, label="All remaining families")
+    for xi, v in enumerate(re_a):
+        if v >= 5.0:
+            ax.text(xi, bottom[xi] + v / 2.0, f"{v:.1f}%", ha="center", va="center", fontsize=8.0, color="#475569", fontweight="bold")
 
     ax.set_xticks(x)
     ax.set_xticklabels(labels, fontsize=8.9)
     ax.set_ylim(0, 104)
     ax.set_ylabel("Window Composition (% of Rows)")
     ax.set_title("Top-3 Family Share Shift Across Training, Random, and Temporal Windows")
-    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.15), ncol=3, fontsize=8.5, frameon=True, facecolor="#FFFFFF", edgecolor="#CBD5E1")
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.14), ncol=4, fontsize=8.2, frameon=True, facecolor="#FFFFFF", edgecolor="#CBD5E1")
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
     save_fig(fig, "fig5_top3_family_share.png")

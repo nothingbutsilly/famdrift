@@ -2,7 +2,7 @@
 
 Reproducible empirical evaluation of the `RFECV` + `ExtraTrees(18)` Android malware family classification pipeline under chronological splits, duplicate-vector leakage, and family-proportion shifts — **strictly a pipeline-level study on pre-extracted KronoDroid static features, not a test of MAPFam's API-package hypothesis** (KronoDroid provides no API-package columns or raw APKs).
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB.svg)](requirements-lock.txt) [![Tag v1.1.0](https://img.shields.io/badge/Tag-v1.1.0-0072B2.svg)](docs/FINAL_NUMBERS.md)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB.svg)](requirements-lock.txt) [![Tag v1.1.1](https://img.shields.io/badge/Tag-v1.1.1-0072B2.svg)](docs/FINAL_NUMBERS.md) [![Repo famdrift](https://img.shields.io/badge/GitHub-nothingbutsilly%2Ffamdrift-181717.svg)](https://github.com/nothingbutsilly/famdrift)
 
 ---
 
@@ -56,22 +56,46 @@ flowchart LR
 
 ## Quickstart
 
-Clone [aleguma/kronodroid](https://github.com/aleguma/kronodroid) into `data/kronodroid` (no raw data or APKs are redistributed; see [data/README.md](data/README.md)). Logged runtime for the full 10-seed [`run_all.py`](scripts/run_all.py) suite is **`4,822.4s` (~80.4 min)**; [`run_round3_experiments.py`](scripts/run_round3_experiments.py) takes **`2,952.7s` (~49.2 min)**; [`run_round2_diagnostics.py`](scripts/run_round2_diagnostics.py) takes **`419.1s` (~7.0 min)**; [`make_readme_figures.py`](scripts/make_readme_figures.py) takes **`< 5s`** from existing CSVs. See [docs/REPRODUCING.md](docs/REPRODUCING.md) for all scripts.
+Clone [`nothingbutsilly/famdrift`](https://github.com/nothingbutsilly/famdrift) and upstream [aleguma/kronodroid](https://github.com/aleguma/kronodroid) into `data/kronodroid` (no raw data or APKs are redistributed; see [data/README.md](data/README.md)). Running [`run_all.py`](scripts/run_all.py) alone takes **`~80 min` (`4,822.4s`)**; running every script in order totals **`~3 h 40 min` (`13,195s`)** across logged runs (see [docs/REPRODUCING.md](docs/REPRODUCING.md)).
 
 ### Windows (PowerShell)
 ```powershell
+git clone https://github.com/nothingbutsilly/famdrift.git
+cd famdrift
 uv venv .venv --python 3.12
 uv pip install --python .venv\Scripts\python.exe -r requirements-lock.txt
 git clone --depth 1 https://github.com/aleguma/kronodroid.git data/kronodroid
-.venv\Scripts\python.exe scripts\run_all.py
+
+# Run in order (pre-modeling audits < 15s total, then benchmarks/controls):
+.venv\Scripts\python.exe scripts\inspect_kronodroid.py          # < 5s
+.venv\Scripts\python.exe scripts\diagnose_kronodroid.py         # < 5s
+.venv\Scripts\python.exe scripts\audit_real_device.py           # < 5s
+.venv\Scripts\python.exe scripts\step0_step1_prepare.py         # < 5s
+.venv\Scripts\python.exe scripts\run_all.py                     # ~80 min (4,822.4s)
+.venv\Scripts\python.exe scripts\run_family_matched_control.py  # ~41 min (2,450.0s)
+.venv\Scripts\python.exe scripts\run_229_sensitivity.py         # ~39 min (2,348.5s)
+.venv\Scripts\python.exe scripts\run_sanity_checks.py           # ~3 min  (202.5s)
+.venv\Scripts\python.exe scripts\run_round2_diagnostics.py      # ~7 min  (419.1s)
+.venv\Scripts\python.exe scripts\run_round3_experiments.py      # ~49 min (2,952.7s)
+.venv\Scripts\python.exe scripts\make_readme_figures.py         # < 5s (CSV-only)
+# Total logged runtime (all scripts above): ~3 h 40 min (219m55s)
 ```
 
 ### Linux / macOS (`bash`)
 ```bash
+git clone https://github.com/nothingbutsilly/famdrift.git
+cd famdrift
 uv venv .venv --python 3.12
 uv pip install --python .venv/bin/python -r requirements-lock.txt
 git clone --depth 1 https://github.com/aleguma/kronodroid.git data/kronodroid
-.venv/bin/python scripts/run_all.py
+
+for s in inspect_kronodroid.py diagnose_kronodroid.py audit_real_device.py \
+         step0_step1_prepare.py run_all.py run_family_matched_control.py \
+         run_229_sensitivity.py run_sanity_checks.py run_round2_diagnostics.py \
+         run_round3_experiments.py make_readme_figures.py; do
+  .venv/bin/python "scripts/$s"
+done
+# Total logged runtime: ~3 h 40 min (run_all ~80m + control ~41m + 2/29 ~39m + sanity ~3m + diag ~7m + round3 ~49m)
 ```
 
 ---
@@ -100,7 +124,7 @@ See [docs/LIMITATIONS.md](docs/LIMITATIONS.md) for the full, verbatim list of te
 
 ## Citation
 
-Machine-readable citation metadata are provided in [CITATION.cff](CITATION.cff) (`famdrift`, version `1.1.0`).
+Machine-readable citation metadata are provided in [CITATION.cff](CITATION.cff) (`famdrift`, version `1.1.1`).
 
 ---
 

@@ -6,6 +6,8 @@ Requires Python `3.12` and exact pinned versions in [requirements-lock.txt](../r
 
 ### Windows (PowerShell)
 ```powershell
+git clone https://github.com/nothingbutsilly/famdrift.git
+cd famdrift
 uv venv .venv --python 3.12
 uv pip install --python .venv\Scripts\python.exe -r requirements-lock.txt
 git clone --depth 1 https://github.com/aleguma/kronodroid.git data/kronodroid
@@ -14,6 +16,8 @@ git clone --depth 1 https://github.com/aleguma/kronodroid.git data/kronodroid
 
 ### Linux / macOS (`bash`)
 ```bash
+git clone https://github.com/nothingbutsilly/famdrift.git
+cd famdrift
 uv venv .venv --python 3.12
 uv pip install --python .venv/bin/python -r requirements-lock.txt
 git clone --depth 1 https://github.com/aleguma/kronodroid.git data/kronodroid
@@ -22,15 +26,21 @@ git clone --depth 1 https://github.com/aleguma/kronodroid.git data/kronodroid
 
 *(Using standard `python -m venv .venv` + `pip install -r requirements-lock.txt` is equivalent; see [data/README.md](../data/README.md) for dataset terms.)*
 
-## 2. Logged Runtimes & Script Execution Order
+## 2. Full Script Execution Order & Logged Runtimes
 
-| Step | Script | Logged Runtime | Outputs |
-|---|---|---:|---|
-| Raw audits | [`inspect_kronodroid.py`](../scripts/inspect_kronodroid.py), [`audit_real_device.py`](../scripts/audit_real_device.py) | `< 10s` combined | [`results/audits/kronodroid_columns_raw.txt`](../results/audits/kronodroid_columns_raw.txt), [`results/audits/real_device_audit.txt`](../results/audits/real_device_audit.txt) |
-| Primary 10-seed benchmark | [`run_all.py`](../scripts/run_all.py) | **`4,822.4s` (~80.4 min)** | [`metrics_summary.csv`](../results/metrics_summary.csv), [`decomposition_et18.csv`](../results/decomposition_et18.csv), [`run_log.txt`](../results/run_log.txt), full-res figures |
-| Family-matched shuffle control | [`run_family_matched_control.py`](../scripts/run_family_matched_control.py) | `10` seeds `ET18` | [`family_matched_control_summary.csv`](../results/family_matched_control_summary.csv), [`family_matched_control_gaps.csv`](../results/family_matched_control_gaps.csv) |
-| `'2/29/2008'` sensitivity | [`run_229_sensitivity.py`](../scripts/run_229_sensitivity.py) | `10` seeds `ET18` | [`sensitivity_keep_2_29_2008.csv`](../results/sensitivity_keep_2_29_2008.csv), [`audit_2008_date_clusters.txt`](../results/audit_2008_date_clusters.txt) |
-| Sanity checks (ceiling & time-CV) | [`run_sanity_checks.py`](../scripts/run_sanity_checks.py) | Seed-42 probe | [`sanity_checks_d10_d11.txt`](../results/sanity_checks_d10_d11.txt) |
-| Round-2 all-172 & `6/15/2018` audit | [`run_round2_diagnostics.py`](../scripts/run_round2_diagnostics.py) | **`419.1s` (~7.0 min)** | [`round2_item2_item6_audit.txt`](../results/round2_item2_item6_audit.txt) |
-| Round-3 `ET500`, date-grouped & scenarios | [`run_round3_experiments.py`](../scripts/run_round3_experiments.py) | **`2,952.7s` (~49.2 min)** | [`round3_et500_vs_et18.csv`](../results/round3_et500_vs_et18.csv), [`date_grouped_ladder.csv`](../results/date_grouped_ladder.csv), [`round3_615_scenarios.csv`](../results/round3_615_scenarios.csv) |
-| README summary figures (CSV-only) | [`make_readme_figures.py`](../scripts/make_readme_figures.py) | **`< 5s`** (no KronoDroid clone needed) | [Fig 1](figures/fig1_et18_regimes.png) .. [Fig 5](figures/fig5_top3_family_share.png) |
+The table below lists every active script in chronological execution order (`legacy` exploratory scripts [`run_random_baseline.py`](../scripts/run_random_baseline.py), [`run_temporal_suite.py`](../scripts/run_temporal_suite.py), and [`run_model_comparison.py`](../scripts/run_model_comparison.py) are superseded and excluded from reproduction).
+
+| Order | Script | Purpose | Logged Runtime | Outputs |
+|---:|---|---|---:|---|
+| 1 | [`inspect_kronodroid.py`](../scripts/inspect_kronodroid.py) | Raw zip schema, dtypes & null check | `< 5s` | [`results/audits/kronodroid_columns_raw.txt`](../results/audits/kronodroid_columns_raw.txt) |
+| 2 | [`diagnose_kronodroid.py`](../scripts/diagnose_kronodroid.py) | Schema overlaps, SHA-256 dedup & date audit | `< 5s` | Stdout audit only |
+| 3 | [`audit_real_device.py`](../scripts/audit_real_device.py) | Raw date strings, intent filters & per-year counts | `< 5s` | [`results/audits/real_device_audit.txt`](../results/audits/real_device_audit.txt) |
+| 4 | [`step0_step1_prepare.py`](../scripts/step0_step1_prepare.py) | Step 0 date clusters & Step 1 filtering cascade | `< 5s` | [`step0_step1_manifest.txt`](../results/step0_step1_manifest.txt), [`kept_families.txt`](../results/kept_families.txt) |
+| 5 | [`run_all.py`](../scripts/run_all.py) | Primary 10-seed 5-model benchmark, CIs & decomposition | **`4,822.4s` (~80 min)** | [`metrics_summary.csv`](../results/metrics_summary.csv), [`decomposition_et18.csv`](../results/decomposition_et18.csv), [`run_log.txt`](../results/run_log.txt), full-res figures |
+| 6 | [`run_family_matched_control.py`](../scripts/run_family_matched_control.py) | Unified 10-seed family-matched shuffle control | **`2,450.0s` (~41 min)** | [`family_matched_control_summary.csv`](../results/family_matched_control_summary.csv), [`family_matched_control_gaps.csv`](../results/family_matched_control_gaps.csv) |
+| 7 | [`run_229_sensitivity.py`](../scripts/run_229_sensitivity.py) | `'2/29/2008'` sensitivity (`10` seeds `ET18`) | **`2,348.5s` (~39 min)** | [`sensitivity_keep_2_29_2008.csv`](../results/sensitivity_keep_2_29_2008.csv), [`audit_2008_date_clusters.txt`](../results/audit_2008_date_clusters.txt) |
+| 8 | [`run_sanity_checks.py`](../scripts/run_sanity_checks.py) | Label-consistency ceiling & seed-42 inner-CV probe | **`202.5s` (~3 min)** | [`sanity_checks_d10_d11.txt`](../results/sanity_checks_d10_d11.txt) |
+| 9 | [`run_round2_diagnostics.py`](../scripts/run_round2_diagnostics.py) | All-172 no-RFECV baseline, seeds 42–46 time-CV & `6/15/18` | **`419.1s` (~7 min)** | [`round2_item2_item6_audit.txt`](../results/round2_item2_item6_audit.txt) |
+| 10 | [`run_round3_experiments.py`](../scripts/run_round3_experiments.py) | `ET500` vs `ET18`, date-grouped ladder & `6/15/18` scenarios | **`2,952.7s` (~49 min)** | [`round3_et500_vs_et18.csv`](../results/round3_et500_vs_et18.csv), [`date_grouped_ladder.csv`](../results/date_grouped_ladder.csv), [`round3_615_scenarios.csv`](../results/round3_615_scenarios.csv) |
+| 11 | [`make_readme_figures.py`](../scripts/make_readme_figures.py) | Compact README summary figures (CSV-only) | **`< 5s`** | [Fig. 1](figures/fig1_et18_regimes.png) .. [Fig. 5](figures/fig5_top3_family_share.png) |
+| **Total** | **Steps 1–11 (full pipeline)** | **Sum of all logged computational + audit steps** | **`13,195s` (~3 h 40 min)** | Note: Step 5 (`~80 min`) reproduces main tables; `~3.7–4 h` reproduces all suites |
