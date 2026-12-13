@@ -1,0 +1,5 @@
+step,acc_mean,acc_date_ci_lo,acc_date_ci_hi,kappa_mean,kappa_date_ci_lo,kappa_date_ci_hi,mf1_mean,mf1_date_ci_lo,mf1_date_ci_hi,acc_drop_from_prev_pt
+1_dedup_random_matched_35,54.7622,53.0629,56.4933,48.2332,46.4757,50.0385,35.5158,32.7465,37.0786,
+2_dedup_row_shuffled,41.81,39.2102,44.5108,33.5392,30.8323,36.4468,24.1278,23.0561,27.4611,12.9522
+3_dedup_date_grouped_shuffled,44.0963,41.5449,46.5622,34.5328,31.8356,37.0437,20.4955,19.4162,23.9487,-2.2863
+4_dedup_temporal,26.4099,21.9765,30.5535,14.0539,11.4206,16.6076,7.5832,6.9183,11.1729,17.6864
