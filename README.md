@@ -2,13 +2,13 @@
 
 Reproducible empirical evaluation of the `RFECV` + `ExtraTrees(18)` Android malware family classification pipeline under chronological splits, duplicate-vector leakage, and family-proportion shifts — **strictly a pipeline-level study on pre-extracted KronoDroid static features, not a test of MAPFam's API-package hypothesis** (KronoDroid provides no API-package columns or raw APKs).
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB.svg)](requirements-lock.txt) [![Tag v1.1.1](https://img.shields.io/badge/Tag-v1.1.1-0072B2.svg)](docs/FINAL_NUMBERS.md) [![Repo famdrift](https://img.shields.io/badge/GitHub-nothingbutsilly%2Ffamdrift-181717.svg)](https://github.com/nothingbutsilly/famdrift)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB.svg)](requirements-lock.txt) [![Tag v1.1.2](https://img.shields.io/badge/Tag-v1.1.2-0072B2.svg)](docs/FINAL_NUMBERS.md) [![Repo famdrift](https://img.shields.io/badge/GitHub-nothingbutsilly%2Ffamdrift-181717.svg)](https://github.com/nothingbutsilly/famdrift)
 
 ---
 
 ## TL;DR
 
-On KronoDroid's real-device static features (`38,434` filtered samples across `67` families), `ET(18)` drops from `84.83%` under a random 70/30 split to `28.07%` pooled over `2017–2020`, with `22.20` pts (`39.1%`) of that drop coming from reduced seen-vector duplicate shortcut lift and `34.55` pts (`60.9%`) from lower unseen-vector accuracy (`56.98% -> 22.42%`). Matching test families across deduplicated splits leaves a `28.35`-pt drop (`54.76% -> 26.41%`), of which `12.95` pts come from family-proportion shifts, `+2.29` pts from date-cluster grouping, and **`17.69` pts from a time-ordered split effect** (not pure concept drift, since cross-family feature collisions and batch artifacts remain). Pooled `ET(18)` estimates also carry severe tree-sampling noise (`SD = 14.34%` without `RFECV` on `SMSreg`), which collapses to `0.99%` SD under `ET(500)` (`30.11%`).
+On KronoDroid's real-device static features (`38,434` filtered samples across `67` families), `ET(18)` drops from `84.83%` under a random 70/30 split to `28.07%` pooled over `2017–2020`, with `22.20` pts (`39.1%`) of that drop coming from reduced seen-vector duplicate shortcut lift and `34.55` pts (`60.9%`) from lower unseen-vector accuracy (`56.98%` → `22.42%`). Matching test families across deduplicated splits leaves a `28.35`-pt net drop (`54.76%` → `26.41%`, `12.95 - 2.29 + 17.69 = 28.35`), where matching family proportions drops accuracy by `12.95` pts, date-cluster grouping *raises* accuracy by `2.29` pts (so date clustering does not explain the drop), and **`17.69` pts remain as a time-ordered split effect** (not pure drift, since cross-family feature collisions and possible batch effects, e.g. the `'6/15/2018'` cluster, unverified, remain). Without `RFECV` on all `172` features, the 10-seed SD of `ET(18)` pooled accuracy is `14.34` pts (`34.64%`), driven by `SMSreg` predictions, versus `0.99` pts SD for `ET(500)` (`30.11%`).
 
 ---
 
@@ -23,7 +23,7 @@ All values below come directly from [FINAL_NUMBERS.md](docs/FINAL_NUMBERS.md) (1
 | `ET(18)` vs. `ET(500)` tree-sampling noise (all 172 features) | `ET18_all172` `34.64 ± 14.34%` (do not cite alone) vs. `ET500_all172` `30.11 ± 0.99% [24.21, 36.24]` | [Fig. 3](docs/figures/fig3_et18_vs_et500_variance.png) |
 | `'6/15/2018'` batch effect on pooled Macro-F1 (`ET18`) | Scenario A `21.56%` (`38` fams) -> B `19.87%` (`32` fams) -> C `15.09%`† (`32` fams, excl. `6/15/18`) | [Fig. 4](docs/figures/fig4_june15_scenarios.png) |
 | `SMSreg` share drives pooled accuracy & instability | `SMSreg` = `51.41%` of pooled test (`70.82%` in `2017`); excl. `SMSreg` `ET18` = `41.37% [36.35, 45.57]` | [Fig. 5](docs/figures/fig5_top3_family_share.png) |
-| Date-grouped full-row control excluding `SMSreg` (`ET18`) | `79.52% [76.96, 81.76]` (`shuffled`) -> `74.86% [71.58, 77.66]` (`date_grouped`) -> `41.37%` (`temporal`) | [Fig. 1](docs/figures/fig1_et18_regimes.png) |
+| Date-grouped full-row control excluding `SMSreg` (`ET18`) | `79.52% [76.96, 81.76]` (`shuffled`) -> `74.86% [71.58, 77.66]` (`date_grouped`) -> `41.37%` (`temporal`) | [FINAL_NUMBERS.md](docs/FINAL_NUMBERS.md) |
 
 ---
 
@@ -45,9 +45,9 @@ All values below come directly from [FINAL_NUMBERS.md](docs/FINAL_NUMBERS.md) (1
 
 ```mermaid
 flowchart LR
-    A["Raw KronoDroid real_malware_v1.csv<br/>(41,382 rows)"] --> B["Clean & Family Filter<br/>(drop null family/manifest, <=1980/>2020, 2/29/2008;<br/>keep >=20 samples in <=2016 -> 38,434 rows, 67 fams)"]
+    A["Raw KronoDroid real_malware_v1.csv<br/>(41,382 rows)"] --> B["Clean & Family Filter<br/>(drop null family/manifest, ≤1980 or after 2020, 2/29/2008;<br/>keep ≥20 samples in ≤2016 → 38,434 rows, 67 fams)"]
     B --> C["172 Static Features<br/>(6 manifest counts + 166 permissions;<br/>no API packages or syscalls)"]
-    C --> D["Splits & Controls (10 seeds 42..51)<br/>Random 70/30, Temporal <=2016 -> 2017-2020,<br/>Dedup Matched-35, Row & Date-Grouped Shuffles"]
+    C --> D["Splits & Controls (10 seeds 42..51)<br/>Random 70/30, Temporal ≤2016 → 2017-2020,<br/>Dedup Matched-35, Row & Date-Grouped Shuffles"]
     D --> E["Train-Only RFECV + 5 Models<br/>(ET18, ET18_bal, RF100, LightGBM, XGBoost;<br/>plus ET500 all-172 reference)"]
     E --> F["Canonical Metrics & 95% Date CIs<br/>(Accuracy, Kappa, Macro-F1 present, a_u / s lift;<br/>HighestModDate bootstrap B=1000)"]
 ```
@@ -124,7 +124,7 @@ See [docs/LIMITATIONS.md](docs/LIMITATIONS.md) for the full, verbatim list of te
 
 ## Citation
 
-Machine-readable citation metadata are provided in [CITATION.cff](CITATION.cff) (`famdrift`, version `1.1.1`).
+Machine-readable citation metadata are provided in [CITATION.cff](CITATION.cff) (`famdrift`, version `1.1.2`).
 
 ---
 
@@ -136,6 +136,6 @@ Released under the MIT License; see [LICENSE](LICENSE) (`Copyright (c) 2026 noth
 
 ## Acknowledgements
 
-This benchmark builds on the **KronoDroid** dataset (Guerra-Manzanares et al., *Computers & Security* 110, 2021; [`aleguma/kronodroid`](https://github.com/aleguma/kronodroid)), evaluates the static pipeline structure from **MAPFam** (Kumar et al., IEEE SIN 2021), and follows chronological-vs-random evaluation principles highlighted by **TESSERACT** (Pendlebury et al., USENIX Security 2019).
+This benchmark builds on the **KronoDroid** dataset (Guerra-Manzanares et al., *Computers & Security* 110, 2021; [`aleguma/kronodroid`](https://github.com/aleguma/kronodroid)), evaluates the static pipeline structure from **MAPFam** (Kumar et al., IEEE SIN 2021), and is motivated by **TESSERACT**'s argument for time-aware evaluation (Pendlebury et al., USENIX Security 2019); its constraints and AUT metric are not implemented here.
 
 *Provenance note: Analysis scripts and documentation were developed with AI coding assistants; every reported figure is deterministically reproducible from the committed scripts and CSVs.*

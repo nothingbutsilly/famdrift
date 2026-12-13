@@ -2,9 +2,23 @@ cff-version: 1.2.0
 message: "If you use this software or empirical benchmark, please cite it using these metadata."
 type: software
 title: famdrift
-version: 1.1.1
+version: 1.1.2
 date-released: "2026-12-13"
 license: MIT
+url: "https://github.com/nothingbutsilly/famdrift"
 repository-code: "https://github.com/nothingbutsilly/famdrift"
+abstract: >-
+  Reproducible benchmark evaluating the RFECV plus ExtraTrees(18) Android malware
+  family classification pipeline on pre-extracted KronoDroid static features under
+  random, deduplicated, family-matched, date-grouped, and time-ordered splits.
+  The results separate duplicate-sample shortcut lift, family-proportion shifts,
+  and tree-sampling variance from the remaining time-ordered split effect.
+keywords:
+  - android-malware
+  - malware-classification
+  - chronological-split
+  - dataset-shift
+  - kronodroid
+  - extratrees
 authors:
   - name: nothingbutsilly

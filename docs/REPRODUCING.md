@@ -2,7 +2,7 @@
 
 ## 1. Environment & Locked Dependencies
 
-Requires Python `3.12` and exact pinned versions in [requirements-lock.txt](../requirements-lock.txt) (`numpy==2.5.5`, `pandas==3.1.2`, `scikit-learn==1.10.0`, `lightgbm==4.7.0`, `xgboost==3.4.1`, `scipy==1.18.1`, `matplotlib==3.11.2`). Verified on Windows 11 with clean-venv smoke checks (CPU multi-threaded).
+Requires Python `3.12` and exact pinned versions in [requirements-lock.txt](../requirements-lock.txt) (`numpy==2.5.5`, `pandas==3.1.2`, `scikit-learn==1.10.0`, `lightgbm==4.7.0`, `xgboost==3.4.1`, `scipy==1.18.1`, `matplotlib==3.11.2`). Results were produced in the original working tree on Windows 11 (CPU multi-threaded); clean-venv install, compile, and figure-script checks passed, while a full end-to-end rerun from a fresh clone has not been performed. Across independent runs, `n_jobs=-1` tie-breaking can shift some means by `<= 0.01` pt.
 
 ### Windows (PowerShell)
 ```powershell
