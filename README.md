@@ -35,7 +35,7 @@ Full metrics and `HighestModDate`-clustered 95% confidence intervals are tabulat
 
 ## Quickstart
 
-Clone this repository and [aleguma/kronodroid](https://github.com/aleguma/kronodroid) into `data/kronodroid` (no datasets or APKs are redistributed; see [data/README.md](data/README.md)). Running [`src/benchmark.py`](src/benchmark.py) reproduces the main 5-model tables and figures in `~73–80` minutes; running the entire pipeline takes `~3 h 40 min` (`13,195` s across logged runs; see [docs/reproducing.md](docs/reproducing.md)).
+Clone this repository and [aleguma/kronodroid](https://github.com/aleguma/kronodroid) into `data/kronodroid` (no datasets or APKs are redistributed; see [data/README.md](data/README.md)). Running [`src/benchmark.py`](src/benchmark.py) reproduces the main 5-model tables and figures in `~77` minutes (`4,608.2` s); running the entire pipeline takes `~3 h 36 min` (`12,981` s across logged runs; see [docs/reproducing.md](docs/reproducing.md)).
 
 **Windows (PowerShell):**
 ```powershell
@@ -45,7 +45,7 @@ uv venv .venv --python 3.12
 uv pip install --python .venv\Scripts\python.exe -r requirements-lock.txt
 git clone --depth 1 https://github.com/aleguma/kronodroid.git data/kronodroid
 
-# Date/intent-filter check (<5s), data prep (<5s), main benchmark (~73-80m), controls & ablations (~140m)
+# Date/intent-filter check (<5s), data prep (<5s), main benchmark (~77m), controls & ablations (~140m)
 .venv\Scripts\python.exe src\audit_dataset.py
 .venv\Scripts\python.exe src\data_prep.py
 .venv\Scripts\python.exe src\benchmark.py

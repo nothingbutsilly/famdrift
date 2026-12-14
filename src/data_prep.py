@@ -44,8 +44,10 @@ def load_real_malware() -> pd.DataFrame:
             "Clone https://github.com/aleguma/kronodroid.git into data/kronodroid (see data/README.md)."
         )
     with zipfile.ZipFile(ZIP_PATH, "r") as zf:
-        csv_name = [n for n in zf.namelist() if n.lower().endswith(".csv")][0]
-        with zf.open(csv_name) as f:
+        csv_names = [n for n in zf.namelist() if n.lower().endswith(".csv")]
+        if len(csv_names) != 1:
+            raise ValueError(f"Expected 1 CSV in {ZIP_PATH}, found: {csv_names}")
+        with zf.open(csv_names[0]) as f:
             return pd.read_csv(f, low_memory=False)
 
 
@@ -59,8 +61,8 @@ def get_feature_columns(df: pd.DataFrame) -> list[str]:
     return feature_cols
 
 
-def load_clean_base() -> tuple[pd.DataFrame, list[str]]:
-    """Load raw CSV and apply baseline validity filters (non-null labels/manifest, 2008-2020 dates excl. 2/29/2008)."""
+def load_clean_base(drop_feb29: bool = True) -> tuple[pd.DataFrame, list[str]]:
+    """Load raw CSV and apply baseline validity filters (non-null labels/manifest, 2008-2020 dates)."""
     df = load_real_malware()
     feature_cols = get_feature_columns(df)
 
@@ -73,7 +75,8 @@ def load_clean_base() -> tuple[pd.DataFrame, list[str]]:
     df["_h_date"] = parsed_h[valid]
     df["_h_year"] = parsed_h[valid].dt.year.astype(int)
     df["_h_str"] = raw_h[valid]
-    df = df[df["_h_str"] != "2/29/2008"].copy()
+    if drop_feb29:
+        df = df[df["_h_str"] != "2/29/2008"].copy()
     df["_h_window"] = np.where(df["_h_year"].isin([2019, 2020]), "2019-2020", df["_h_year"].astype(str))
     return df, feature_cols
 

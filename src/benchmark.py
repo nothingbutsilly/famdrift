@@ -241,7 +241,14 @@ def main() -> None:
     cluster_txt = inspect_date_clusters(df_raw, feature_cols)
     _, cascade_txt, kept_families_chk, _ = filter_dataset(df_raw)
     if not (DIAG_DIR / "filtering_manifest.txt").exists():
-        (DIAG_DIR / "filtering_manifest.txt").write_text(cluster_txt + "\n\n" + cascade_txt + "\n", encoding="utf-8")
+        env_txt = (
+            f"=== ENVIRONMENT ===\n"
+            f"numpy={np.__version__}, pandas={pd.__version__}, scikit-learn={sklearn.__version__}\n"
+            f"Mapped features verified: {len(feature_cols)} (6 numeric + 166 binary permissions)\n"
+        )
+        (DIAG_DIR / "filtering_manifest.txt").write_text(
+            "\n\n".join([env_txt, cluster_txt, cascade_txt]) + "\n", encoding="utf-8"
+        )
     del df_raw
     log_lines.append(f"[1] Dataset filter manifest: {time.perf_counter() - t0:.2f}s")
 

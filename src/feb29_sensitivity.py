@@ -35,31 +35,11 @@ from benchmark import (
 )
 from data_prep import (
     MANIFEST_NULL_CHECK_COLS,
-    NUMERIC_MAPPED_COLS,
     apply_cutoff_filter,
+    load_clean_base,
     load_real_malware,
     make_dedup_dataset,
 )
-
-
-def load_base_keep_229() -> tuple[pd.DataFrame, list[str]]:
-    df = load_real_malware()
-    cols = list(df.columns)
-    perm_cols = cols[cols.index("ACCEPT_HANDOVER") : cols.index("WRITE_VOICEMAIL") + 1]
-    feats = NUMERIC_MAPPED_COLS + perm_cols
-    assert len(feats) == 172
-
-    df = df[df["MalFamily"].notna()].copy()
-    df = df[df[MANIFEST_NULL_CHECK_COLS].notna().all(axis=1)].copy()
-    raw_h = df["HighestModDate"].astype(str).str.strip()
-    parsed_h = pd.to_datetime(raw_h, format="%m/%d/%Y", errors="coerce")
-    valid = parsed_h.notna() & (parsed_h.dt.year >= 2008) & (parsed_h.dt.year <= 2020)
-    df = df[valid].copy()
-    df["_h_date"] = parsed_h[valid]
-    df["_h_year"] = parsed_h[valid].dt.year.astype(int)
-    df["_h_str"] = raw_h[valid]
-    df["_h_window"] = np.where(df["_h_year"].isin([2019, 2020]), "2019-2020", df["_h_year"].astype(str))
-    return df, feats
 
 
 def build_audit_text(df_raw: pd.DataFrame) -> str:
@@ -148,7 +128,7 @@ def main() -> None:
     del df_raw
     (DIAG_DIR / "feb29_2008_date_clusters.txt").write_text(audit_txt, encoding="utf-8")
 
-    df_base_229, feats = load_base_keep_229()
+    df_base_229, feats = load_clean_base(drop_feb29=False)
     df_shared, kept_fams = apply_cutoff_filter(df_base_229, CUTOFF_YEAR)
     n_classes = len(kept_fams)
     fam_to_idx = {f: i for i, f in enumerate(kept_fams)}

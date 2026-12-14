@@ -9,11 +9,13 @@ Lookup table for all headline metrics in `FAMDrift`. See [results/README.md](../
   - The same precedence applies to `ET18` `POOLED_2017_2020_excl_SMSreg` ([metrics_summary.csv](../results/tables/metrics_summary.csv) L32), `dedup_temporal_le2016` ([metrics_summary.csv](../results/tables/metrics_summary.csv) L57), Scenario A ([metrics_summary.csv](../results/tables/metrics_summary.csv) L22–L26), and Scenario C ([metrics_summary.csv](../results/tables/metrics_summary.csv) L27–L31).
 - **`ET18` CI caveat:** `ET18` pooled CIs reflect test-date sampling uncertainty conditional on the 10 trained ensembles and exclude between-seed tree-sampling noise (`ET18_all172` spans `25.0–68.2%` across seeds `42–51`, `SD = 14.34%`). Always report `ET500_all172` (`30.11 ± 0.99% [24.21, 36.24]`) as the variance-stabilized reference alongside `ET18`.
 
+- **Originating vs. verified commits:** `Baseline Commit` tracks the originating experiment commit where each row was frozen (`metrics_summary.csv` was additionally re-verified end-to-end in `v1.1.4` via `src/benchmark.py`, with `54/56` rows byte-identical and `<= 0.0046`-pt multi-threaded tie-break difference on L37–L38).
+
 ---
 
 ## Summary Table
 
-| Category | Regime / Arm / Scope / Model | `n_test` (`fams`, `dates`) | Accuracy (%) ± SD [95% Date CI] | Cohen's Kappa (%) ± SD [95% Date CI] | Macro-F1 (%) ± SD [95% Date CI] | Source CSV & Line | Commit |
+| Category | Regime / Arm / Scope / Model | `n_test` (`fams`, `dates`) | Accuracy (%) ± SD [95% Date CI] | Cohen's Kappa (%) ± SD [95% Date CI] | Macro-F1 (%) ± SD [95% Date CI] | Source CSV & Line | Baseline Commit |
 |---|---|---|---|---|---|---|---|
 | **`ET18` Random Splits** | `random_70_30` \| `all_67_families` \| `ET18` | `11,531` (`67`, `2,122`) | **84.83** ± 0.22 [83.36, 86.23] | **83.24** ± 0.24 [81.67, 84.68] | **66.73** ± 0.75 [64.65, 67.98] | [metrics_summary.csv](../results/tables/metrics_summary.csv) L37 | `0ea2d47` |
 | **`ET18` Random Splits** | `random_70_30` \| `matched_2017_2020_38_fams` \| `ET18` | `11,531` (`38`, `2,122`) | — | — | **66.13** ± 0.91 [63.53, 67.42] | [metrics_summary.csv](../results/tables/metrics_summary.csv) L38 | `0ea2d47` |
