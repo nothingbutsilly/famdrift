@@ -1,0 +1,14 @@
+=== BENCHMARK REPRODUCIBILITY & TIMING LOG ===
+Environment: numpy=2.5.5, pandas=3.1.2, scikit-learn=1.10.0, lightgbm=4.7.0, xgboost=3.4.1
+Seeds: [42, 43, 44, 45, 46, 47, 48, 49, 50, 51] (n=10), Bootstrap B=1000 (seed=20261212), Cutoff=2016
+Deviations logged: RFECV uses step=5, cv=3, RandomForest(n_estimators=50); dedup collapses identical (172-vec, MalFamily) keeping earliest HighestModDate and drops FakeNotify (<3 rows) -> 66 families; RF100 and XGBoost run at default n_estimators=100 (tree_method='hist' for XGBoost). LightGBM default (lr=0.1, num_leaves=31, min_child_samples=20) collapsed on 67 imbalanced classes (seed-42 Random 70/30 train acc=29.35%, test acc=29.25%, emitting repeated '[LightGBM] [Warning] No further splits with positive gain, best gain: -inf' and '[LightGBM] [Warning] Stopped training because there are no more leaves that meet the split requirements'). Train-only 3-fold CV on <=2016 training set (172 features) compared: lr=0.01/ne=100 (80.10%), lr=0.01/ne=300 (82.44%), lr=0.02/ne=200/mc=10 (82.67%), lr=0.02/ne=200/nl=63 (83.05%), and lr=0.02/ne=250/nl=31/mc=20/colsample_bytree=0.8 (83.06%). Selected lr=0.02, n_estimators=250, num_leaves=31, min_child_samples=20, colsample_bytree=0.8.
+
+[1] Dataset filter manifest: 1.82s
+[2] Temporal <=2016 (10 seeds x 5 models + date-cluster bootstrap): 1817.46s
+  Train accuracies (%, mean +/- std): ET18=95.89+/-0.00 | ET18_bal=90.88+/-0.00 | RF100=95.89+/-0.00 | LightGBM=91.73+/-0.03 | XGBoost=93.08+/-0.06
+[3] Random 70/30 (10 seeds x 5 models + date-cluster bootstrap): 1584.71s
+  Train accuracies (%, mean +/- std): ET18=95.99+/-0.06 | ET18_bal=91.35+/-0.23 | RF100=95.99+/-0.06 | LightGBM=92.65+/-0.15 | XGBoost=93.97+/-0.13
+[4] Dedup Random (all 66 + matched 35) + Dedup Temporal ET18: 1199.87s
+  Train accuracies (%, mean +/- std): ET18=95.62+/-0.12 | ET18_bal=95.62+/-0.12 | RF100=95.62+/-0.12 | LightGBM=87.55+/-0.20 | XGBoost=90.83+/-0.29
+[5] CSV export & PNG figures: 1.56s
+Total elapsed: 4608.23s

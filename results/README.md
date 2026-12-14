@@ -1,0 +1,45 @@
+# Results Directory
+
+Complete inventory of outputs in `results/` (`tables/`, `diagnostics/`, and `figures/`), generated from the 10-seed (`[42..51]`) evaluation on filtered KronoDroid `real_malware_v1.csv` (`38,434` samples, `67` families).
+
+Full-resolution 300-DPI plots live in [`figures/`](figures/accuracy_by_window.png); compact README figures live in [`docs/figures/`](../docs/figures/accuracy_across_splits.png).
+
+## Tables (`results/tables/`)
+
+| File | Description | Source Script | Status |
+|---|---|---|---|
+| [metrics_summary.csv](tables/metrics_summary.csv) | 10-seed Acc, Kappa, WF1, MF1, oracle/maj baselines & date CIs | [`src/benchmark.py`](../src/benchmark.py) | canonical |
+| [accuracy_decomposition.csv](tables/accuracy_decomposition.csv) | Exact `Acc = a_u + s(a_s - a_u)` decomposition for `ET18` | [`src/benchmark.py`](../src/benchmark.py) | canonical |
+| [et18_vs_et500.csv](tables/et18_vs_et500.csv) | All-172 no-RFECV reference: `ET18_all172` vs. `ET500_all172` | [`src/ablations_and_date_controls.py`](../src/ablations_and_date_controls.py) | canonical |
+| [june15_2018_scenarios.csv](tables/june15_2018_scenarios.csv) | `'6/15/2018'` three-scenario decomposition across all 5 models | [`src/ablations_and_date_controls.py`](../src/ablations_and_date_controls.py) | canonical |
+| [dedup_decomposition_ladder.csv](tables/dedup_decomposition_ladder.csv) | Four-step matched-35 dedup ladder (`54.76 -> 41.81 -> 44.10 -> 26.41`) | [`src/ablations_and_date_controls.py`](../src/ablations_and_date_controls.py) | canonical |
+| [date_grouped_control_summary.csv](tables/date_grouped_control_summary.csv) | 10-seed summary for `date_grouped_shuffled` (`full` & `dedup`) | [`src/ablations_and_date_controls.py`](../src/ablations_and_date_controls.py) | canonical |
+| [family_matched_control_summary.csv](tables/family_matched_control_summary.csv) | Unified 10-seed family-matched shuffle vs. temporal summary | [`src/family_matched_controls.py`](../src/family_matched_controls.py) | canonical |
+| [family_matched_control_gaps.csv](tables/family_matched_control_gaps.csv) | Paired date-clustered CIs on shuffle-minus-temporal gaps | [`src/family_matched_controls.py`](../src/family_matched_controls.py) | canonical |
+| [feb29_2008_sensitivity.csv](tables/feb29_2008_sensitivity.csv) | 10-seed `ET18` sensitivity check keeping `'2/29/2008'` rows | [`src/feb29_sensitivity.py`](../src/feb29_sensitivity.py) | canonical |
+| [per_family_recall.csv](tables/per_family_recall.csv) | Per-family recall, precision, unique vectors & overlap (`>=30` test rows) | [`src/benchmark.py`](../src/benchmark.py) | diagnostic |
+| [top_family_shares.csv](tables/top_family_shares.csv) | Top-3 families, share %, unique vectors/pairs per window | [`src/benchmark.py`](../src/benchmark.py) | diagnostic |
+| [dedup_family_counts.csv](tables/dedup_family_counts.csv) | Per-family counts before and after `(172-vec, MalFamily)` dedup | [`src/benchmark.py`](../src/benchmark.py) | diagnostic |
+| [rfecv_curve_seed42.csv](tables/rfecv_curve_seed42.csv) | Seed-42 RFECV 3-fold CV accuracy vs. feature count | [`src/benchmark.py`](../src/benchmark.py) | diagnostic |
+| [family_matched_control_runs.csv](tables/family_matched_control_runs.csv) | Per-seed runs (`42–51`) for family-matched control | [`src/family_matched_controls.py`](../src/family_matched_controls.py) | diagnostic |
+| [family_matched_control_per_family.csv](tables/family_matched_control_per_family.csv) | Per-family recall across control arms | [`src/family_matched_controls.py`](../src/family_matched_controls.py) | diagnostic |
+| [date_grouped_control_runs.csv](tables/date_grouped_control_runs.csv) | Per-seed runs (`42–51`) for date-grouped shuffle control | [`src/ablations_and_date_controls.py`](../src/ablations_and_date_controls.py) | diagnostic |
+| [date_grouped_control_targets.csv](tables/date_grouped_control_targets.csv) | Per-family target vs. achieved test counts in date-grouped solver | [`src/ablations_and_date_controls.py`](../src/ablations_and_date_controls.py) | diagnostic |
+
+## Diagnostics & Figures (`results/diagnostics/`, `results/figures/`)
+
+| File | Description | Source Script |
+|---|---|---|
+| [filtering_manifest.txt](diagnostics/filtering_manifest.txt) | Top-6 date-cluster duplicate check and sequential filtering cascade | [`src/benchmark.py`](../src/benchmark.py) / [`src/data_prep.py`](../src/data_prep.py) |
+| [retained_families.txt](diagnostics/retained_families.txt) | 67 retained families with `<=2016` and total sample counts | [`src/data_prep.py`](../src/data_prep.py) |
+| [rfecv_curve_seed42.txt](diagnostics/rfecv_curve_seed42.txt) | Seed-42 RFECV 3-fold CV accuracy table | [`src/benchmark.py`](../src/benchmark.py) |
+| [feb29_2008_date_clusters.txt](diagnostics/feb29_2008_date_clusters.txt) | `'2/29/2008'` reconciliation (`898 -> 859`) and `Earliest == Highest` audit | [`src/feb29_sensitivity.py`](../src/feb29_sensitivity.py) |
+| [label_consistency_and_cv_probe.txt](diagnostics/label_consistency_and_cv_probe.txt) | Train label-consistency ceiling (`95.89%`) & seed-42 time-CV probe | [`src/label_consistency_probe.py`](../src/label_consistency_probe.py) |
+| [cv_and_june15_audit.txt](diagnostics/cv_and_june15_audit.txt) | All-172 no-RFECV baseline, seeds 42–46 time-CV & `'6/15/2018'` audit | [`src/cv_and_batch_diagnostics.py`](../src/cv_and_batch_diagnostics.py) |
+| [run_log.txt](diagnostics/run_log.txt) | Environment versions, LightGBM tuning log, train accuracies & runtime | [`src/benchmark.py`](../src/benchmark.py) |
+| [kronodroid_definitions.txt](diagnostics/kronodroid_definitions.txt) | KronoDroid timestamp/label definitions (thesis extract; PDF pending) | Literature reference note |
+| [real_device_audit.txt](diagnostics/real_device_audit.txt) | Raw date-string, intent-filter, and per-year family audit | [`src/audit_dataset.py`](../src/audit_dataset.py) |
+| [accuracy_by_window.png](figures/accuracy_by_window.png) | Full-res plot: accuracy across splits and windows | [`src/benchmark.py`](../src/benchmark.py) |
+| [macro_f1_by_window.png](figures/macro_f1_by_window.png) | Full-res plot: Macro-F1 over present families | [`src/benchmark.py`](../src/benchmark.py) |
+| [accuracy_decomposition.png](figures/accuracy_decomposition.png) | Full-res plot: `Acc = a_u + s(a_s - a_u)` | [`src/benchmark.py`](../src/benchmark.py) |
+| [rfecv_curves_seed42.png](figures/rfecv_curves_seed42.png) | Full-res plot: seed-42 RFECV curves | [`src/benchmark.py`](../src/benchmark.py) |

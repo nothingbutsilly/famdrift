@@ -1,0 +1,55 @@
+=== ENVIRONMENT ===
+numpy=2.5.5, pandas=3.1.2, scikit-learn=1.10.0
+Mapped features verified: 172 (6 numeric + 166 binary permissions)
+
+
+=== DATE-CLUSTER CHECK (Top 6 HighestModDate excl. '2/29/2008' & '1980-00-00') ===
+Evaluated on raw real_malware_v1.csv (41382 rows) prior to any dropping.
+
+Date '6/15/2012': rows=648, distinct_families(non-null)=6, null_MalFamily=0, null_in_172_feats=0
+  Top 5 families: {'Boxer': 637, 'Airpush/StopSMS': 6, 'GinMaster': 2, 'Ksapp': 1, 'FakeAngry': 1}
+  Top family share: 98.30% (Boxer: 637/648)
+  Exact 172-feature duplicate share within this date: 98.77% (640/648)
+
+Date '6/15/2018': rows=615, distinct_families(non-null)=31, null_MalFamily=0, null_in_172_feats=17
+  Top 5 families: {'Boxer': 124, 'FakeInst': 109, 'DroidKungFu': 88, 'Agent': 79, 'FakeApp': 65}
+  Top family share: 20.16% (Boxer: 124/615)
+  Exact 172-feature duplicate share within this date: 68.13% (419/615)
+
+Date '7/2/2016': rows=466, distinct_families(non-null)=4, null_MalFamily=0, null_in_172_feats=15
+  Top 5 families: {'Locker/SLocker Ransomware': 461, 'Agent': 3, 'Skymobi': 1, 'FakeApp': 1}
+  Top family share: 98.93% (Locker/SLocker Ransomware: 461/466)
+  Exact 172-feature duplicate share within this date: 89.91% (419/466)
+
+Date '6/27/2017': rows=329, distinct_families(non-null)=3, null_MalFamily=0, null_in_172_feats=0
+  Top 5 families: {'SMSreg': 322, 'Malap': 6, 'FakeInst': 1}
+  Top family share: 97.87% (SMSreg: 322/329)
+  Exact 172-feature duplicate share within this date: 99.09% (326/329)
+
+Date '9/5/2012': rows=274, distinct_families(non-null)=8, null_MalFamily=0, null_in_172_feats=0
+  Top 5 families: {'Airpush/StopSMS': 220, 'Boxer': 29, 'FakeInst': 18, 'Kuguo': 2, 'GinMaster': 2}
+  Top family share: 80.29% (Airpush/StopSMS: 220/274)
+  Exact 172-feature duplicate share within this date: 94.53% (259/274)
+
+Date '6/26/2017': rows=268, distinct_families(non-null)=3, null_MalFamily=0, null_in_172_feats=1
+  Top 5 families: {'SMSreg': 263, 'Agent': 4, 'Malap': 1}
+  Top family share: 98.13% (SMSreg: 263/268)
+  Exact 172-feature duplicate share within this date: 98.13% (263/268)
+
+=== DATASET FILTERING CASCADE (real_malware_v1.csv) ===
+0. Raw real_malware_v1.csv rows:               41382
+1. After dropping null MalFamily:              41217 (dropped 165)
+2. After dropping manifest-null rows:          40850 (dropped 367)
+3. After dropping invalid/1980/future dates:   40408 (dropped 442)
+4. After dropping '2/29/2008':                 39549 (dropped 859)
+5. Kept families (>=20 in <=2016 train win):   67 families
+   Final shared filtered rows (2008-2020):     38434 (dropped 1115)
+   Train window (<=2016) kept rows:           29513
+   Test window (>2016) kept rows:              8921
+
+
+=== RFECV TIMING PROBE ON SUBSAMPLE ===
+  Subsample n=2500, RF(n_est=50), cv=3, step= 1: 105.00s | n_selected=156 | best_cv_acc=0.7656
+  Subsample n=2500, RF(n_est=50), cv=3, step= 5: 21.62s | n_selected=132 | best_cv_acc=0.7636
+  Subsample n=2500, RF(n_est=50), cv=3, step=10: 13.01s | n_selected=32 | best_cv_acc=0.7628
+  Full train size per seed = 26903 rows (~10.8x subsample rows).

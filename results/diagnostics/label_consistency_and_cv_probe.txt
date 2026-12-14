@@ -1,0 +1,11 @@
+=== 172-FEATURE LABEL-CONSISTENCY CEILINGS ===
+Temporal <=2016 train: 28299/29513 (9956 unique vecs) -> 95.8866% (matches ET18/RF100 95.89%)
+Random 70% train (10 seeds): 95.9863 +/- 0.0605% (run_log ET18/RF100=95.99+/-0.06%)
+Dedup Random 70% train (10 seeds): 95.6245 +/- 0.1241% (run_log ET18/RF100=95.62+/-0.12%)
+
+=== SEED-42 RFECV INNER-CV PROBE (<=2016 TRAIN -> POOLED 2017-2020 TEST) ===
+1. Random 3-fold (full <=2016): time=87.5s | n_sel=77 | best_cv=83.40% | test_acc=26.52% | test_mf1=21.54%
+2. Dedup 3-fold (10480 dedup <=2016): time=50.0s | n_sel=122 | best_cv=56.65% | test_acc(fit_full)=28.56% (mf1=22.26%) | test_acc(fit_dedup)=24.57% (mf1=20.67%)
+3. Time-ordered expanding CV (<=12->13, <=13->14, <=14->15-16): time=60.4s | n_sel=172 | best_cv=45.41% | test_acc=46.43% | test_mf1=20.89%
+
+Total sanity check elapsed: 202.45s

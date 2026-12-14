@@ -1,0 +1,56 @@
+=== 6/15/2018 CLUSTER AUDIT ===
+Raw 6/15/2018 rows: 615 (distinct MalFamily: 31)
+Shared (>2016) 6/15/2018 rows: 581 / 8921 (6.51% of pooled temporal test; 15.30% of 2018 window)
+Shared 6/15/2018 distinct families: 21
+Shared 6/15/2018 EarliestModDate breakdown: {'1/1/1980': 572, '4/22/2018': 2, '6/13/2018': 2, '3/15/2018': 1, '6/5/2018': 1, '1980-00-00': 1, '4/11/2018': 1, '6/15/2018': 1}
+
+Per-family counts on shared 6/15/2018 (vs total pooled temporal test for that family):
+                   family  shared_6_15_2018  pooled_2017_2020  share_of_family_test_pct  raw_6_15_2018
+                    Boxer               123               125                     98.40            124
+                 FakeInst               109               264                     41.29            109
+              DroidKungFu                88                88                    100.00             88
+                    Agent                78              1263                      6.18             79
+                  FakeApp                65               276                     23.55             65
+                   Robtes                38                38                    100.00             38
+Locker/SLocker Ransomware                21               211                      9.95             21
+                GinMaster                13                25                     52.00             13
+                   Dowgin                11                20                     55.00             11
+                  BankBot                11               262                      4.20             11
+              LinuxLotoor                 7                 9                     77.78              7
+                   SMSreg                 4              4586                      0.09              4
+                Nandrobox                 3                 3                    100.00              3
+                FakeToken                 2                12                     16.67              2
+             Waps/Simhosy                 2                 4                     50.00              2
+          Airpush/StopSMS                 1                14                      7.14              1
+                     Mseg                 1                 1                    100.00              1
+                   Wooboo                 1                 1                    100.00              1
+                    Kuguo                 1                 2                     50.00              1
+                    Vidro                 1                 1                    100.00              1
+                    Malap                 1              1275                      0.08              1
+
+=== ALL-172 NO-RFECV (SEEDS 42-51) VS RANDOM-CV VS TIME-ORDERED CV ===
+All-172 (no RFECV) across all 10 seeds [42..51]:
+ seed  n_features       acc  acc_excl_smsreg       mf1  sms_correct  sms_total  sms_pred_total
+   42         172 46.429772        43.252595 20.892063         2267       4586            2666
+   43         172 25.120502        39.515571 21.526677          528       4586             869
+   44         172 26.869185        42.883506 21.723149          538       4586             832
+   45         172 25.983634        45.444060 21.211586          348       4586             873
+   46         172 30.276875        42.422145 23.090926          862       4586            1420
+   47         172 45.376079        38.592849 23.619961         2375       4586            2906
+   48         172 68.232261        46.343714 26.343474         4078       4586            4584
+   49         172 26.723461        37.716263 20.839171          749       4586            1360
+   50         172 25.467997        42.006920 22.370059          451       4586             883
+   51         172 25.950006        43.575548 22.112341          426       4586             904
+10-seed summary (All-172): acc=34.64+/-14.34%, excl_sms=42.18+/-2.82%, mf1=22.37+/-1.66%
+
+Seed 42 Random-CV RFECV (n_features=77): {'acc': 26.52169039345365, 'acc_excl_smsreg': 41.061130334486734, 'mf1': 21.539603562862368, 'sms_correct': 586, 'sms_total': 4586, 'sms_pred_total': 1119}
+
+Time-ordered expanding CV RFECV (seeds 42-46):
+ seed  n_features  best_cv_pct       acc  acc_excl_smsreg       mf1  sms_correct  sms_total  sms_pred_total
+   42         172        45.41 46.429772        43.252595 20.892063         2267       4586            2666
+   43          62        44.06 28.561820        37.877739 21.768364          906       4586            1613
+   44          97        44.94 23.876247        41.337947 19.066717          338       4586             582
+   45          77        43.65 24.694541        42.514418 21.951254          360       4586             865
+   46         107        44.82 39.535926        40.576701 22.512977         1768       4586            2257
+
+Elapsed: 419.1s
