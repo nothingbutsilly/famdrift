@@ -460,8 +460,14 @@ def eval_date_grouped_controls(df_shared: pd.DataFrame, df_dedup: pd.DataFrame, 
     tva_df.to_csv(TABLES_DIR / "date_grouped_control_targets.csv", index=False)
 
     # Build 4-step dedup matched-35 ladder using main metrics_summary.csv & family_matched_control_summary.csv
-    ms = pd.read_csv(TABLES_DIR / "metrics_summary.csv")
-    fc = pd.read_csv(TABLES_DIR / "family_matched_control_summary.csv")
+    ms_path = TABLES_DIR / "metrics_summary.csv"
+    fc_path = TABLES_DIR / "family_matched_control_summary.csv"
+    if not ms_path.exists() or not fc_path.exists():
+        raise FileNotFoundError(
+            "Missing prerequisite summary tables; run src/benchmark.py and src/family_matched_controls.py first."
+        )
+    ms = pd.read_csv(ms_path)
+    fc = pd.read_csv(fc_path)
     r_rand = ms[(ms["regime"] == "dedup_random_70_30") & (ms["window"] == "matched_dedup_35_fams") & (ms["model"] == "ET18")].iloc[0]
     r_shuf = fc[(fc["arm"] == "dedup_shuffled") & (fc["scope"] == "all")].iloc[0]
     r_dg = sum_df[(sum_df["arm"] == "dedup_date_grouped_shuffled") & (sum_df["scope"] == "all")].iloc[0]

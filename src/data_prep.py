@@ -131,6 +131,15 @@ def save_rfecv_curve(rfecv: RFECV, label: str, out_lines: list[str]) -> None:
     out_lines.append("")
 
 
+def format_env_summary(n_features: int) -> str:
+    """Return a reproducible package-version and feature-count header."""
+    return (
+        f"=== ENVIRONMENT ===\n"
+        f"numpy={np.__version__}, pandas={pd.__version__}, scikit-learn={sklearn.__version__}\n"
+        f"Mapped features verified: {n_features} (6 numeric + 166 binary permissions)\n"
+    )
+
+
 def inspect_date_clusters(df: pd.DataFrame, feature_cols: list[str]) -> str:
     """Inspect top-6 HighestModDate clusters (excl. sentinel/anomalous 1980-00-00 and 2/29/2008) on raw data."""
     lines: list[str] = []
@@ -241,11 +250,7 @@ def main() -> None:
     df_filtered, cascade_txt, kept_families, vc_train = filter_dataset(df)
     probe_txt = run_timing_probe(df_filtered, feature_cols)
 
-    env_txt = (
-        f"=== ENVIRONMENT ===\n"
-        f"numpy={np.__version__}, pandas={pd.__version__}, scikit-learn={sklearn.__version__}\n"
-        f"Mapped features verified: {len(feature_cols)} (6 numeric + 166 binary permissions)\n"
-    )
+    env_txt = format_env_summary(len(feature_cols))
 
     manifest_txt = "\n\n".join([env_txt, cluster_txt, cascade_txt, probe_txt])
     (DIAG_DIR / "filtering_manifest.txt").write_text(manifest_txt + "\n", encoding="utf-8")
