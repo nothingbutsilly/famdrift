@@ -3,10 +3,10 @@ message: "If you use this software or empirical benchmark, please cite it using 
 type: software
 title: FAMDrift
 version: 1.1.4
-date-released: "2026-12-14"
+date-released: "2026-12-15"
 license: MIT
-url: "https://github.com/nothingbutsilly/famdrift"
-repository-code: "https://github.com/nothingbutsilly/famdrift"
+url: "https://github.com/shrihxn/famdrift"
+repository-code: "https://github.com/shrihxn/famdrift"
 abstract: >-
   Reproducible benchmark evaluating the RFECV plus ExtraTrees(18) Android malware
   family classification pipeline on pre-extracted KronoDroid static features under
@@ -25,4 +25,4 @@ keywords:
   - feature-selection
   - reproducibility
 authors:
-  - name: nothingbutsilly
+  - name: shrihxn

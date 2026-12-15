@@ -6,7 +6,7 @@ Requires Python `3.12` and the pinned dependencies in [requirements-lock.txt](..
 
 ### Windows (PowerShell)
 ```powershell
-git clone https://github.com/nothingbutsilly/famdrift.git
+git clone https://github.com/shrihxn/famdrift.git
 cd famdrift
 uv venv .venv --python 3.12
 uv pip install --python .venv\Scripts\python.exe -r requirements-lock.txt
@@ -16,7 +16,7 @@ git clone --depth 1 https://github.com/aleguma/kronodroid.git data/kronodroid
 
 ### Linux / macOS (`bash`)
 ```bash
-git clone https://github.com/nothingbutsilly/famdrift.git
+git clone https://github.com/shrihxn/famdrift.git
 cd famdrift
 uv venv .venv --python 3.12
 uv pip install --python .venv/bin/python -r requirements-lock.txt

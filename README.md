@@ -39,7 +39,7 @@ Clone this repository and [aleguma/kronodroid](https://github.com/aleguma/kronod
 
 **Windows (PowerShell):**
 ```powershell
-git clone https://github.com/nothingbutsilly/famdrift.git
+git clone https://github.com/shrihxn/famdrift.git
 cd famdrift
 uv venv .venv --python 3.12
 uv pip install --python .venv\Scripts\python.exe -r requirements-lock.txt
@@ -59,7 +59,7 @@ git clone --depth 1 https://github.com/aleguma/kronodroid.git data/kronodroid
 
 **Linux / macOS (`bash`):**
 ```bash
-git clone https://github.com/nothingbutsilly/famdrift.git
+git clone https://github.com/shrihxn/famdrift.git
 cd famdrift
 uv venv .venv --python 3.12
 uv pip install --python .venv/bin/python -r requirements-lock.txt
@@ -92,6 +92,6 @@ Full details and exact supporting numbers are documented in [docs/limitations.md
 
 ## Citation & License
 
-- **License:** MIT ([LICENSE](LICENSE), `Copyright (c) 2026 nothingbutsilly`).
+- **License:** MIT ([LICENSE](LICENSE), `Copyright (c) 2026 shrihxn`).
 - **Citation:** Metadata provided in [CITATION.cff](CITATION.cff).
 - **Acknowledgements:** Built on the **KronoDroid** dataset (Guerra-Manzanares et al., *Computers & Security* 110, 2021; [`aleguma/kronodroid`](https://github.com/aleguma/kronodroid)), evaluating the static classification structure of **MAPFam** (Kumar et al., IEEE SIN 2021), and motivated by **TESSERACT** (Pendlebury et al., USENIX Security 2019; its operational constraints and AUT metric are not implemented here). Primary tables from [`src/benchmark.py`](src/benchmark.py) reproduced both in an earlier fresh clone (`4,374 s`) and on the refactored tree (`4,608.2 s`) within `0.005` pt (`54/56` rows of [`metrics_summary.csv`](results/tables/metrics_summary.csv) identical; standalone control/ablation scripts were run in the main environment).
