@@ -22,16 +22,11 @@ from sklearn.ensemble import ExtraTreesClassifier
 from sklearn.model_selection import StratifiedShuffleSplit
 
 from benchmark import (
-    BOOT_SEED,
     CUTOFF_YEAR,
     DIAG_DIR,
     SEEDS,
     TABLES_DIR,
-    bootstrap_from_weights,
-    build_date_cluster_boot_weights,
-    build_shared_date_cluster_mult,
     fit_rfecv_only,
-    point_metrics,
 )
 from data_prep import (
     MANIFEST_NULL_CHECK_COLS,
@@ -39,6 +34,14 @@ from data_prep import (
     load_clean_base,
     load_real_malware,
     make_dedup_dataset,
+)
+from eval_utils import (
+    BOOT_SEED,
+    aggregate_seed_and_boot_metrics,
+    bootstrap_from_weights,
+    build_date_cluster_boot_weights,
+    build_shared_date_cluster_mult,
+    point_metrics,
 )
 
 
@@ -92,8 +95,7 @@ def summarize_row(
     train_maj_acc: float,
     test_maj_acc: float,
 ) -> dict:
-    db_avg = np.mean(db_list, axis=0)
-    d_lo, d_hi = np.percentile(db_avg, 2.5, axis=0), np.percentile(db_avg, 97.5, axis=0)
+    agg = aggregate_seed_and_boot_metrics(pts, db_list, round_digits=4)
     return {
         "regime": regime,
         "window": window,
@@ -101,18 +103,18 @@ def summarize_row(
         "n_rows": n_rows,
         "n_present_fams": n_fams,
         "n_unique_dates": n_dates,
-        "acc_mean": round(float(np.mean([p[0] for p in pts])), 4),
-        "acc_std": round(float(np.std([p[0] for p in pts], ddof=1)), 4),
-        "acc_date_ci_lo": round(float(d_lo[0]), 4),
-        "acc_date_ci_hi": round(float(d_hi[0]), 4),
-        "kappa_mean": round(float(np.mean([p[1] for p in pts])), 4),
-        "kappa_std": round(float(np.std([p[1] for p in pts], ddof=1)), 4),
-        "kappa_date_ci_lo": round(float(d_lo[1]), 4),
-        "kappa_date_ci_hi": round(float(d_hi[1]), 4),
-        "mf1_present_mean": round(float(np.mean([p[3] for p in pts])), 4),
-        "mf1_present_std": round(float(np.std([p[3] for p in pts], ddof=1)), 4),
-        "mf1_present_date_ci_lo": round(float(d_lo[3]), 4),
-        "mf1_present_date_ci_hi": round(float(d_hi[3]), 4),
+        "acc_mean": agg["acc_mean"],
+        "acc_std": agg["acc_std"],
+        "acc_date_ci_lo": agg["acc_date_ci_lo"],
+        "acc_date_ci_hi": agg["acc_date_ci_hi"],
+        "kappa_mean": agg["kappa_mean"],
+        "kappa_std": agg["kappa_std"],
+        "kappa_date_ci_lo": agg["kappa_date_ci_lo"],
+        "kappa_date_ci_hi": agg["kappa_date_ci_hi"],
+        "mf1_present_mean": agg["mf1_present_mean"],
+        "mf1_present_std": agg["mf1_present_std"],
+        "mf1_present_date_ci_lo": agg["mf1_present_date_ci_lo"],
+        "mf1_present_date_ci_hi": agg["mf1_present_date_ci_hi"],
         "test_maj_acc": round(float(test_maj_acc), 4),
         "train_maj_acc": round(float(train_maj_acc), 4),
     }

@@ -10,7 +10,13 @@ Usage:
 import re
 import pandas as pd
 
-from data_prep import DIAG_DIR, MANIFEST_NULL_CHECK_COLS, load_real_malware
+from data_prep import (
+    DIAG_DIR,
+    GENERIC_FAMILIES,
+    MANIFEST_NULL_CHECK_COLS,
+    load_real_malware,
+    parse_clean_dates,
+)
 
 OUT_PATH = DIAG_DIR / "real_device_audit.txt"
 
@@ -102,21 +108,15 @@ def main() -> None:
 
     # 4. Clean filtering (dropping 1980-00-00, out-of-range, and 2/29/2008) + per-year counts
     lines.append("\n=== 4. PER-YEAR COUNTS BY HighestModDate (AFTER DROPPING '2/29/2008') ===")
-    raw_h_str = df["HighestModDate"].astype(str).str.strip()
-    parsed_h = pd.to_datetime(raw_h_str, format="%m/%d/%Y", errors="coerce")
-    df_clean = df.copy()
-    df_clean["_h_str"] = raw_h_str
-    df_clean["_h_date"] = parsed_h
-    df_clean["_h_year"] = parsed_h.dt.year
-
-    n0 = len(df_clean)
-    n_fam_ok = int(df_clean["MalFamily"].notna().sum())
-    mask_manifest_ok = df_clean["MalFamily"].notna() & df_clean[MANIFEST_NULL_CHECK_COLS].notna().all(axis=1)
-    n_manifest_ok = int(mask_manifest_ok.sum())
-    mask_date_valid = mask_manifest_ok & df_clean["_h_year"].notna() & (df_clean["_h_year"] >= 2008) & (df_clean["_h_year"] <= 2020)
-    n_date_ok = int(mask_date_valid.sum())
-    mask_no_spike = mask_date_valid & (df_clean["_h_str"] != "2/29/2008")
-    n_final_ok = int(mask_no_spike.sum())
+    n0 = len(df)
+    df1 = df[df["MalFamily"].notna()]
+    n_fam_ok = len(df1)
+    df2 = df1[df1[MANIFEST_NULL_CHECK_COLS].notna().all(axis=1)]
+    n_manifest_ok = len(df2)
+    df3 = parse_clean_dates(df2, drop_feb29=False)
+    n_date_ok = len(df3)
+    sub = df3[df3["_h_str"] != "2/29/2008"].copy()
+    n_final_ok = len(sub)
 
     lines.append("Row filter cascade:")
     lines.append(f"  Raw rows:                               {n0}")
@@ -124,11 +124,6 @@ def main() -> None:
     lines.append(f"  After dropping manifest parse nulls:    {n_manifest_ok} (dropped {n_fam_ok - n_manifest_ok})")
     lines.append(f"  After keeping HighestModDate 2008-2020: {n_date_ok} (dropped {n_manifest_ok - n_date_ok})")
     lines.append(f"  After dropping '2/29/2008' spike date:  {n_final_ok} (dropped {n_date_ok - n_final_ok})")
-
-    sub = df_clean[mask_no_spike].copy()
-    sub["_h_year"] = sub["_h_year"].astype(int)
-    sub["_h_window"] = sub["_h_year"].astype(str)
-    sub.loc[sub["_h_year"].isin([2019, 2020]), "_h_window"] = "2019-2020"
 
     lines.append("\nSamples and unique MalFamily per year (after dropping '2/29/2008'):")
     yr_summary = sub.groupby("_h_year").agg(
@@ -163,8 +158,7 @@ def main() -> None:
         )
         lines.append(f"    Per-window test_kept_rows: {win_counts}")
 
-    generic_buckets = ["Agent", "Malap", "FakeApp", "FakeInst"]
-    gen_counts = sub[sub["MalFamily"].isin(generic_buckets)]["MalFamily"].value_counts().to_dict()
+    gen_counts = sub[sub["MalFamily"].isin(GENERIC_FAMILIES)]["MalFamily"].value_counts().to_dict()
     lines.append(f"\nGeneric-looking label counts in clean subset ({len(sub)} rows): {gen_counts} (total={sum(gen_counts.values())}, {100.0*sum(gen_counts.values())/len(sub):.2f}%)")
 
     # Top 30 families year-by-year pivot

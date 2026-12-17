@@ -1,9 +1,13 @@
-"""Generate concise, colorblind-safe summary figures for README.md from existing CSVs only.
+"""Generate concise, colorblind-safe summary figures for README.md and extended results.
 
 Usage:
-    python src/make_figures.py
+    python src/make_figures.py [--mode {baseline,extended,all}]
 """
 
+from __future__ import annotations
+
+import argparse
+from collections.abc import Sequence
 from pathlib import Path
 import matplotlib
 
@@ -15,6 +19,7 @@ import pandas as pd
 BASE_DIR = Path(__file__).resolve().parents[1]
 TABLES_DIR = BASE_DIR / "results" / "tables"
 OUT_DIR = BASE_DIR / "docs" / "figures"
+RESULTS_FIGURES_DIR = BASE_DIR / "results" / "figures"
 
 # Okabe-Ito colorblind-safe palette
 C_BLUE = "#0072B2"
@@ -50,18 +55,25 @@ def apply_style() -> None:
     )
 
 
-def save_fig(fig: plt.Figure, filename: str) -> None:
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    out_path = OUT_DIR / filename
+def save_fig(fig: plt.Figure, filename: str, out_dir: Path | None = None) -> Path:
+    target_dir = OUT_DIR if out_dir is None else Path(out_dir)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    out_path = target_dir / filename
     fig.savefig(out_path, dpi=180, bbox_inches="tight", facecolor="#FFFFFF", pad_inches=0.18)
     plt.close(fig)
-    size_kb = out_path.stat().st_size / 1024.0
-    print(f"Wrote {out_path.relative_to(BASE_DIR)} ({out_path.stat().st_size} bytes, {size_kb:.1f} KB)")
-    if out_path.stat().st_size >= 300 * 1024:
+    size_bytes = out_path.stat().st_size
+    size_kb = size_bytes / 1024.0
+    try:
+        disp = out_path.relative_to(BASE_DIR)
+    except ValueError:
+        disp = out_path
+    print(f"Wrote {disp} ({size_bytes} bytes, {size_kb:.1f} KB)")
+    if size_bytes >= 300 * 1024:
         raise ValueError(f"{filename} exceeds 300 KB ({size_kb:.1f} KB)")
+    return out_path
 
 
-def fig1_et18_regimes(ms: pd.DataFrame) -> None:
+def fig1_et18_regimes(ms: pd.DataFrame, out_dir: Path = OUT_DIR) -> None:
     specs = [
         ("random_70_30", "all_67_families", "Random 70/30\n(67 fams)", C_BLUE),
         ("dedup_random_70_30", "matched_dedup_35_fams", "Dedup Random\n(Matched-35)", C_SKY),
@@ -89,10 +101,10 @@ def fig1_et18_regimes(ms: pd.DataFrame) -> None:
     ax.set_title("ET(18) Accuracy Across Random, Deduplicated, and Time-Ordered Splits")
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
-    save_fig(fig, "accuracy_across_splits.png")
+    save_fig(fig, "accuracy_across_splits.png", out_dir=out_dir)
 
 
-def fig2_dedup_ladder(ms: pd.DataFrame, fc: pd.DataFrame, dg: pd.DataFrame, lad: pd.DataFrame) -> None:
+def fig2_dedup_ladder(ms: pd.DataFrame, fc: pd.DataFrame, dg: pd.DataFrame, lad: pd.DataFrame, out_dir: Path = OUT_DIR) -> None:
     r1 = ms[(ms["regime"] == "dedup_random_70_30") & (ms["window"] == "matched_dedup_35_fams") & (ms["model"] == "ET18")].iloc[0]
     r2 = fc[(fc["arm"] == "dedup_shuffled") & (fc["scope"] == "all")].iloc[0]
     r3 = dg[(dg["arm"] == "dedup_date_grouped_shuffled") & (dg["scope"] == "all")].iloc[0]
@@ -151,10 +163,10 @@ def fig2_dedup_ladder(ms: pd.DataFrame, fc: pd.DataFrame, dg: pd.DataFrame, lad:
         fontsize=8.4,
         color="#475569",
     )
-    save_fig(fig, "dedup_gap_decomposition.png")
+    save_fig(fig, "dedup_gap_decomposition.png", out_dir=out_dir)
 
 
-def fig3_et18_vs_et500(r3e: pd.DataFrame) -> None:
+def fig3_et18_vs_et500(r3e: pd.DataFrame, out_dir: Path = OUT_DIR) -> None:
     et18 = r3e[r3e["model"] == "ET18_all172"].iloc[0]
     et500 = r3e[r3e["model"] == "ET500_all172"].iloc[0]
 
@@ -191,10 +203,10 @@ def fig3_et18_vs_et500(r3e: pd.DataFrame) -> None:
     axes[0].set_ylabel("Accuracy (%) — No RFECV, All 172 Features")
     axes[1].legend(loc="upper right", fontsize=8.3, frameon=True, facecolor="#FFFFFF", edgecolor="#CBD5E1")
     fig.suptitle("Tree-Sampling Noise: ET(18) vs. ET(500) (10-seed mean +/- SD)", fontsize=11.5, fontweight="bold", y=1.02)
-    save_fig(fig, "et18_vs_et500_variance.png")
+    save_fig(fig, "et18_vs_et500_variance.png", out_dir=out_dir)
 
 
-def fig4_june15_scenarios(ms: pd.DataFrame, r3s: pd.DataFrame) -> None:
+def fig4_june15_scenarios(ms: pd.DataFrame, r3s: pd.DataFrame, out_dir: Path = OUT_DIR) -> None:
     row_a = ms[(ms["regime"] == "temporal_le2016") & (ms["window"] == "POOLED_2017_2020") & (ms["model"] == "ET18")].iloc[0]
     row_b = r3s[(r3s["scenario"] == "B_32_non_excl_fams_incl_6_15_2018") & (r3s["model"] == "ET18")].iloc[0]
     row_c = ms[(ms["regime"] == "temporal_le2016") & (ms["window"] == "POOLED_2017_2020_excl_6_15_2018") & (ms["model"] == "ET18")].iloc[0]
@@ -236,10 +248,10 @@ def fig4_june15_scenarios(ms: pd.DataFrame, r3s: pd.DataFrame) -> None:
     ax.legend(loc="upper left", fontsize=9, frameon=True, facecolor="#FFFFFF", edgecolor="#CBD5E1")
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
-    save_fig(fig, "june15_2018_scenarios.png")
+    save_fig(fig, "june15_2018_scenarios.png", out_dir=out_dir)
 
 
-def fig5_top3_family_share(t3: pd.DataFrame) -> None:
+def fig5_top3_family_share(t3: pd.DataFrame, out_dir: Path = OUT_DIR) -> None:
     order = [
         ("train_le2016", "Train <=2016\n(n=29,513)"),
         ("random_30pct_seed42", "Random 30%\n(n=11,531)"),
@@ -300,24 +312,403 @@ def fig5_top3_family_share(t3: pd.DataFrame) -> None:
     ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.14), ncol=4, fontsize=8.2, frameon=True, facecolor="#FFFFFF", edgecolor="#CBD5E1")
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
-    save_fig(fig, "top3_family_shares.png")
+    save_fig(fig, "top3_family_shares.png", out_dir=out_dir)
 
 
-def main() -> None:
+def _pick_col(df: pd.DataFrame, candidates: Sequence[str]) -> str | None:
+    for col in candidates:
+        if col in df.columns:
+            return col
+    return None
+
+
+def _short_label(label: str, max_len: int = 26) -> str:
+    txt = str(label)
+    return txt if len(txt) <= max_len else txt[: max_len - 3] + "..."
+
+
+def fig6_extended_model_comparison(ext_ms: pd.DataFrame, out_dir: Path = RESULTS_FIGURES_DIR) -> None:
+    """Plot pooled temporal accuracy and Macro-F1 across extended models/ablations."""
+    if ext_ms.empty:
+        raise ValueError("extended_metrics_summary.csv is empty")
+
+    model_col = _pick_col(ext_ms, ("model", "model_name", "variant", "name"))
+    if model_col is None:
+        raise ValueError("extended_metrics_summary.csv is missing a 'model' column")
+
+    df = ext_ms.copy()
+    if "regime" in df.columns and (df["regime"] == "temporal_le2016").any():
+        df_temp = df[df["regime"] == "temporal_le2016"].copy()
+    else:
+        df_temp = df.copy()
+
+    if "window" in df_temp.columns and (df_temp["window"] == "POOLED_2017_2020").any():
+        pooled = df_temp[df_temp["window"] == "POOLED_2017_2020"].copy()
+    elif "window" in df_temp.columns:
+        first_win = str(df_temp["window"].iloc[0])
+        pooled = df_temp[df_temp["window"] == first_win].copy()
+    else:
+        pooled = df_temp.copy()
+
+    acc_col = _pick_col(pooled, ("acc_mean", "acc", "accuracy"))
+    if acc_col is None:
+        raise ValueError("extended_metrics_summary.csv is missing an accuracy column (expected 'acc_mean')")
+    mf1_col = _pick_col(pooled, ("mf1_present_mean", "mf1_mean", "mf1_present", "macro_f1"))
+
+    pooled = pooled.drop_duplicates(subset=[model_col]).copy()
+    pooled[acc_col] = pd.to_numeric(pooled[acc_col], errors="coerce")
+    pooled = pooled.dropna(subset=[acc_col])
+    if pooled.empty:
+        raise ValueError("No valid accuracy rows found in extended_metrics_summary.csv")
+
+    pooled = pooled.sort_values(acc_col, ascending=True)
+    if len(pooled) > 14:
+        pooled = pooled.iloc[-14:].copy()
+
+    models = [str(m) for m in pooled[model_col]]
+    n_models = len(models)
+    y = np.arange(n_models, dtype=float)
+    palette = [C_BLUE, C_SKY, C_GREEN, C_ORANGE, C_VERMILION, C_PURPLE, C_GRAY]
+
+    fig_h = max(4.2, 0.44 * n_models + 1.5)
+    fig, axes = plt.subplots(1, 2, figsize=(11.2, fig_h), sharey=True)
+
+    acc_vals = pooled[acc_col].to_numpy(dtype=float)
+    acc_lo_col = _pick_col(pooled, ("acc_date_ci_lo", "acc_ci_lo"))
+    acc_hi_col = _pick_col(pooled, ("acc_date_ci_hi", "acc_ci_hi"))
+    acc_sd_col = _pick_col(pooled, ("acc_std",))
+
+    ax0 = axes[0]
+    bar_cols = [palette[i % len(palette)] for i in range(n_models)]
+    ax0.barh(y, acc_vals, height=0.58, color=bar_cols, edgecolor=C_DARK, linewidth=0.7, alpha=0.90, label="Pooled 2017-2020")
+
+    acc_right_edge = acc_vals.copy()
+    if acc_lo_col and acc_hi_col:
+        lo_v = pd.to_numeric(pooled[acc_lo_col], errors="coerce").to_numpy(dtype=float)
+        hi_v = pd.to_numeric(pooled[acc_hi_col], errors="coerce").to_numpy(dtype=float)
+        valid_ci = np.isfinite(lo_v) & np.isfinite(hi_v)
+        if valid_ci.any():
+            err_lo = np.where(valid_ci, np.maximum(0.0, acc_vals - lo_v), 0.0)
+            err_hi = np.where(valid_ci, np.maximum(0.0, hi_v - acc_vals), 0.0)
+            ax0.errorbar(acc_vals[valid_ci], y[valid_ci], xerr=[err_lo[valid_ci], err_hi[valid_ci]], fmt="none", ecolor=C_DARK, elinewidth=1.4, capsize=3.5)
+            acc_right_edge = np.where(valid_ci, np.maximum(acc_right_edge, hi_v), acc_right_edge)
+    elif acc_sd_col:
+        sd_v = pd.to_numeric(pooled[acc_sd_col], errors="coerce").to_numpy(dtype=float)
+        valid_sd = np.isfinite(sd_v)
+        if valid_sd.any():
+            ax0.errorbar(acc_vals[valid_sd], y[valid_sd], xerr=sd_v[valid_sd], fmt="none", ecolor=C_DARK, elinewidth=1.4, capsize=3.5)
+            acc_right_edge = np.where(valid_sd, np.maximum(acc_right_edge, acc_vals + sd_v), acc_right_edge)
+
+    if "window" in df_temp.columns and (df_temp["window"] == "POOLED_2017_2020_excl_SMSreg").any():
+        excl_map = (
+            df_temp[df_temp["window"] == "POOLED_2017_2020_excl_SMSreg"]
+            .drop_duplicates(subset=[model_col])
+            .set_index(model_col)[acc_col]
+            .to_dict()
+        )
+        ex_x, ex_y = [], []
+        for yi, m in zip(y, models):
+            if m in excl_map and np.isfinite(float(excl_map[m])):
+                val = float(excl_map[m])
+                ex_x.append(val)
+                ex_y.append(yi)
+        if ex_x:
+            ax0.scatter(ex_x, ex_y, marker="D", s=38, color=C_ORANGE, edgecolor=C_DARK, zorder=5, label="Excl. SMSreg")
+            ax0.legend(loc="lower right", fontsize=8.3, frameon=True, facecolor="#FFFFFF", edgecolor="#CBD5E1")
+            for yi, val in zip(ex_y, ex_x):
+                idx = int(np.where(y == yi)[0][0])
+                acc_right_edge[idx] = max(acc_right_edge[idx], val)
+
+    for yi, v, xr in zip(y, acc_vals, acc_right_edge):
+        ax0.text(xr + 1.0, yi, f"{v:.1f}%", va="center", ha="left", fontsize=8.4, fontweight="bold")
+
+    ax0.set_yticks(y)
+    ax0.set_yticklabels([_short_label(m) for m in models], fontsize=8.9)
+    ax0.set_xlim(0, max(105.0, float(np.nanmax(acc_right_edge)) + 12.0))
+    ax0.set_xlabel("Accuracy (%)")
+    ax0.set_title("Pooled Accuracy (95% Date CI)")
+    ax0.spines["top"].set_visible(False)
+    ax0.spines["right"].set_visible(False)
+
+    ax1 = axes[1]
+    if mf1_col is not None:
+        mf1_vals = pd.to_numeric(pooled[mf1_col], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+        ax1.barh(y, mf1_vals, height=0.58, color=C_GREEN, edgecolor=C_DARK, linewidth=0.7, alpha=0.88)
+        mf1_right = mf1_vals.copy()
+        mf1_lo_col = _pick_col(pooled, ("mf1_present_date_ci_lo", "mf1_ci_lo"))
+        mf1_hi_col = _pick_col(pooled, ("mf1_present_date_ci_hi", "mf1_ci_hi"))
+        if mf1_lo_col and mf1_hi_col:
+            lo_f = pd.to_numeric(pooled[mf1_lo_col], errors="coerce").to_numpy(dtype=float)
+            hi_f = pd.to_numeric(pooled[mf1_hi_col], errors="coerce").to_numpy(dtype=float)
+            valid_f = np.isfinite(lo_f) & np.isfinite(hi_f)
+            if valid_f.any():
+                err_lo = np.where(valid_f, np.maximum(0.0, mf1_vals - lo_f), 0.0)
+                err_hi = np.where(valid_f, np.maximum(0.0, hi_f - mf1_vals), 0.0)
+                ax1.errorbar(mf1_vals[valid_f], y[valid_f], xerr=[err_lo[valid_f], err_hi[valid_f]], fmt="none", ecolor=C_DARK, elinewidth=1.4, capsize=3.5)
+                mf1_right = np.where(valid_f, np.maximum(mf1_right, hi_f), mf1_right)
+        for yi, v, xr in zip(y, mf1_vals, mf1_right):
+            ax1.text(xr + 0.9, yi, f"{v:.1f}%", va="center", ha="left", fontsize=8.4, fontweight="bold")
+        ax1.set_xlim(0, max(55.0, float(np.nanmax(mf1_right)) + 10.0))
+        ax1.set_xlabel("Macro-F1 over Present Families (%)")
+        ax1.set_title("Pooled Macro-F1 (95% Date CI)")
+    else:
+        ax1.text(0.5, 0.5, "Macro-F1 column unavailable", ha="center", va="center", transform=ax1.transAxes, color=C_GRAY)
+        ax1.set_title("Pooled Macro-F1")
+    ax1.spines["top"].set_visible(False)
+    ax1.spines["right"].set_visible(False)
+
+    fig.suptitle("Extended Benchmark: Temporal Model & Ablation Comparison (Pooled 2017-2020)", fontsize=11.5, fontweight="bold", y=1.01)
+    save_fig(fig, "extended_model_comparison.png", out_dir=out_dir)
+
+
+def _select_section(df: pd.DataFrame, keywords: Sequence[str]) -> pd.DataFrame:
+    type_col = _pick_col(df, ("record_type", "section", "analysis", "metric_group", "kind", "task"))
+    if type_col is None:
+        return pd.DataFrame()
+    vals = df[type_col].astype(str).str.lower()
+    mask = np.zeros(len(df), dtype=bool)
+    for kw in keywords:
+        mask |= vals.str.contains(kw, na=False)
+    return df[mask].copy()
+
+
+def fig7_extended_calibration_rejection_aut(ext_ra: pd.DataFrame, out_dir: Path = RESULTS_FIGURES_DIR) -> None:
+    """Plot extended probability calibration, risk-coverage rejection, and window-weighted AUT."""
+    if ext_ra.empty:
+        raise ValueError("extended_rejection_aut.csv is empty")
+
+    fig, axes = plt.subplots(1, 3, figsize=(13.4, 4.4))
+    palette = [C_BLUE, C_VERMILION, C_GREEN, C_ORANGE, C_PURPLE, C_SKY]
+
+    # Panel 1: Probability Calibration (ECE / NLL)
+    ax0 = axes[0]
+    cal_df = _select_section(ext_ra, ("cal", "ece", "brier", "nll"))
+    if cal_df.empty and "ece" in ext_ra.columns:
+        cal_df = ext_ra[ext_ra["ece"].notna()].copy()
+    ece_col = _pick_col(cal_df, ("ece", "ece_mean")) if not cal_df.empty else None
+    nll_col = _pick_col(cal_df, ("nll", "nll_mean")) if not cal_df.empty else None
+    cal_lbl_col = _pick_col(cal_df, ("calibration", "method", "model", "variant")) if not cal_df.empty else None
+    if not cal_df.empty and (ece_col or nll_col) and cal_lbl_col:
+        if "window" in cal_df.columns and (cal_df["window"] == "POOLED_2017_2020").any():
+            cal_plot = cal_df[cal_df["window"] == "POOLED_2017_2020"].copy()
+        else:
+            cal_plot = cal_df.copy()
+        metric_col = ece_col if ece_col is not None else nll_col
+        assert metric_col is not None
+        cal_plot[metric_col] = pd.to_numeric(cal_plot[metric_col], errors="coerce")
+        cal_plot = cal_plot.dropna(subset=[metric_col])
+        grp_col = cal_lbl_col
+        if "model" in cal_plot.columns and grp_col != "model" and cal_plot["model"].nunique() > 1:
+            cal_plot["_label"] = cal_plot["model"].astype(str) + "\n" + cal_plot[grp_col].astype(str)
+            grp_col = "_label"
+        cal_agg = cal_plot.groupby(grp_col, sort=False)[metric_col].mean().reset_index()
+        if len(cal_agg) > 6:
+            cal_agg = cal_agg.iloc[:6]
+        x = np.arange(len(cal_agg))
+        vals = cal_agg[metric_col].to_numpy(dtype=float)
+        cols = [palette[i % len(palette)] for i in range(len(cal_agg))]
+        ax0.bar(x, vals, width=0.56, color=cols, edgecolor=C_DARK, linewidth=0.7)
+        for xi, v in zip(x, vals):
+            ax0.text(xi, v + max(0.01, 0.03 * float(np.nanmax(vals))), f"{v:.3f}", ha="center", va="bottom", fontsize=8.2, fontweight="bold")
+        ax0.set_xticks(x)
+        ax0.set_xticklabels([_short_label(s, 18) for s in cal_agg[grp_col]], fontsize=8.0, rotation=15, ha="right")
+        ax0.set_ylim(0, max(0.1, float(np.nanmax(vals)) * 1.24))
+        ax0.set_ylabel("ECE (lower is better)" if metric_col == ece_col else "NLL (lower is better)")
+        ax0.set_title("Probability Calibration")
+    else:
+        ax0.text(0.5, 0.5, "No calibration rows\nin CSV", ha="center", va="center", transform=ax0.transAxes, color=C_GRAY)
+        ax0.set_title("Probability Calibration")
+    ax0.spines["top"].set_visible(False)
+    ax0.spines["right"].set_visible(False)
+
+    # Panel 2: Risk-Coverage / Abstention Curve
+    ax1 = axes[1]
+    rej_df = _select_section(ext_ra, ("reject", "risk", "coverage", "aurc"))
+    if rej_df.empty and "coverage" in ext_ra.columns:
+        rej_df = ext_ra[ext_ra["coverage"].notna()].copy()
+    cov_col = _pick_col(rej_df, ("coverage", "target_coverage", "cov")) if not rej_df.empty else None
+    racc_col = _pick_col(rej_df, ("retained_acc", "acc", "acc_mean", "accuracy")) if not rej_df.empty else None
+    if not rej_df.empty and cov_col and racc_col:
+        rej_plot = rej_df.copy()
+        if "window" in rej_plot.columns and (rej_plot["window"] == "POOLED_2017_2020").any():
+            rej_plot = rej_plot[rej_plot["window"] == "POOLED_2017_2020"].copy()
+        rej_plot[cov_col] = pd.to_numeric(rej_plot[cov_col], errors="coerce")
+        rej_plot[racc_col] = pd.to_numeric(rej_plot[racc_col], errors="coerce")
+        rej_plot = rej_plot.dropna(subset=[cov_col, racc_col])
+        if not rej_plot.empty:
+            if rej_plot[cov_col].max() <= 1.05:
+                rej_plot["_cov_pct"] = rej_plot[cov_col] * 100.0
+            else:
+                rej_plot["_cov_pct"] = rej_plot[cov_col]
+            if rej_plot[racc_col].max() <= 1.05:
+                rej_plot["_acc_pct"] = rej_plot[racc_col] * 100.0
+            else:
+                rej_plot["_acc_pct"] = rej_plot[racc_col]
+            series_col = _pick_col(rej_plot, ("model", "calibration", "method", "variant"))
+            if series_col is None:
+                rej_plot["_series"] = "model"
+                series_col = "_series"
+            aurc_col = _pick_col(rej_plot, ("aurc",))
+            markers = ["o", "s", "^", "D", "v", "P"]
+            for idx, (sname, grp) in enumerate(rej_plot.groupby(series_col, sort=False)):
+                if idx >= 5:
+                    break
+                lbl = _short_label(str(sname), 20)
+                if aurc_col and grp[aurc_col].notna().any():
+                    lbl = f"{lbl} (AURC={float(grp[aurc_col].dropna().iloc[0]):.3f})"
+                g = grp.groupby("_cov_pct", as_index=False)["_acc_pct"].mean().sort_values("_cov_pct")
+                ax1.plot(
+                    g["_cov_pct"],
+                    g["_acc_pct"],
+                    marker=markers[idx % len(markers)],
+                    linewidth=2.0,
+                    markersize=5,
+                    color=palette[idx % len(palette)],
+                    label=lbl,
+                )
+            ax1.set_xlim(0, 105)
+            ax1.set_ylim(0, 102)
+            ax1.set_xlabel("Coverage (% Retained)")
+            ax1.set_ylabel("Retained Accuracy (%)")
+            ax1.legend(loc="lower left", fontsize=7.6, frameon=True, facecolor="#FFFFFF", edgecolor="#CBD5E1")
+            ax1.set_title("Risk-Coverage Abstention")
+        else:
+            ax1.text(0.5, 0.5, "No rejection curve\npoints", ha="center", va="center", transform=ax1.transAxes, color=C_GRAY)
+            ax1.set_title("Risk-Coverage Abstention")
+    else:
+        ax1.text(0.5, 0.5, "No rejection rows\nin CSV", ha="center", va="center", transform=ax1.transAxes, color=C_GRAY)
+        ax1.set_title("Risk-Coverage Abstention")
+    ax1.spines["top"].set_visible(False)
+    ax1.spines["right"].set_visible(False)
+
+    # Panel 3: Window-Weighted AUT
+    ax2 = axes[2]
+    aut_df = _select_section(ext_ra, ("aut",))
+    if aut_df.empty and _pick_col(ext_ra, ("aut", "aut_acc", "aut_mean")) is not None:
+        col_aut = _pick_col(ext_ra, ("aut", "aut_acc", "aut_mean"))
+        assert col_aut is not None
+        aut_df = ext_ra[ext_ra[col_aut].notna()].copy()
+    aut_val_col = _pick_col(aut_df, ("aut_acc", "aut_mean", "aut", "acc", "value")) if not aut_df.empty else None
+    if not aut_df.empty and aut_val_col:
+        aut_plot = aut_df.copy()
+        aut_plot[aut_val_col] = pd.to_numeric(aut_plot[aut_val_col], errors="coerce")
+        aut_plot = aut_plot.dropna(subset=[aut_val_col])
+        if not aut_plot.empty:
+            if aut_plot[aut_val_col].max() <= 1.05:
+                aut_plot["_aut_pct"] = aut_plot[aut_val_col] * 100.0
+            else:
+                aut_plot["_aut_pct"] = aut_plot[aut_val_col]
+            x_col = _pick_col(aut_plot, ("model", "scope", "window", "variant"))
+            w_col = _pick_col(aut_plot, ("weighting", "aut_weighting", "method"))
+            if x_col is None:
+                aut_plot["_x"] = "AUT"
+                x_col = "_x"
+            cats = list(dict.fromkeys(aut_plot[x_col].astype(str)))[:5]
+            aut_plot = aut_plot[aut_plot[x_col].astype(str).isin(cats)]
+            x = np.arange(len(cats))
+            if w_col and aut_plot[w_col].nunique() > 1:
+                weights = list(dict.fromkeys(aut_plot[w_col].astype(str)))[:3]
+                bar_w = 0.72 / len(weights)
+                for wi, wname in enumerate(weights):
+                    sub = aut_plot[aut_plot[w_col].astype(str) == wname].groupby(x_col, sort=False)["_aut_pct"].mean()
+                    vals = [float(sub.get(c, np.nan)) for c in cats]
+                    offs = (wi - (len(weights) - 1) / 2.0) * bar_w
+                    ax2.bar(x + offs, vals, width=bar_w, color=palette[wi % len(palette)], edgecolor=C_DARK, linewidth=0.65, label=wname)
+                ax2.legend(loc="upper right", fontsize=7.8, frameon=True, facecolor="#FFFFFF", edgecolor="#CBD5E1")
+            else:
+                sub = aut_plot.groupby(x_col, sort=False)["_aut_pct"].mean()
+                vals = [float(sub.get(c, np.nan)) for c in cats]
+                ax2.bar(x, vals, width=0.52, color=C_BLUE, edgecolor=C_DARK, linewidth=0.7)
+            ax2.set_xticks(x)
+            ax2.set_xticklabels([_short_label(c, 15) for c in cats], fontsize=8.0, rotation=15, ha="right")
+            vmax = float(np.nanmax(aut_plot["_aut_pct"]))
+            ax2.set_ylim(0, max(55.0, vmax * 1.25))
+            ax2.set_ylabel("AUT Accuracy (%)")
+            ax2.set_title("Area Under Time (AUT)")
+        else:
+            ax2.text(0.5, 0.5, "No valid AUT rows", ha="center", va="center", transform=ax2.transAxes, color=C_GRAY)
+            ax2.set_title("Area Under Time (AUT)")
+    else:
+        ax2.text(0.5, 0.5, "No AUT rows\nin CSV", ha="center", va="center", transform=ax2.transAxes, color=C_GRAY)
+        ax2.set_title("Area Under Time (AUT)")
+    ax2.spines["top"].set_visible(False)
+    ax2.spines["right"].set_visible(False)
+
+    fig.suptitle("Extended Benchmark: Probability Calibration, Risk-Coverage Rejection, and AUT", fontsize=11.5, fontweight="bold", y=1.02)
+    save_fig(fig, "extended_calibration_rejection_aut.png", out_dir=out_dir)
+
+
+def run_baseline_figures(tables_dir: Path = TABLES_DIR, out_dir: Path = OUT_DIR) -> None:
+    ms = pd.read_csv(tables_dir / "metrics_summary.csv")
+    fc = pd.read_csv(tables_dir / "family_matched_control_summary.csv")
+    dg = pd.read_csv(tables_dir / "date_grouped_control_summary.csv")
+    lad = pd.read_csv(tables_dir / "dedup_decomposition_ladder.csv")
+    r3e = pd.read_csv(tables_dir / "et18_vs_et500.csv")
+    r3s = pd.read_csv(tables_dir / "june15_2018_scenarios.csv")
+    t3 = pd.read_csv(tables_dir / "top_family_shares.csv")
+
+    fig1_et18_regimes(ms, out_dir=out_dir)
+    fig2_dedup_ladder(ms, fc, dg, lad, out_dir=out_dir)
+    fig3_et18_vs_et500(r3e, out_dir=out_dir)
+    fig4_june15_scenarios(ms, r3s, out_dir=out_dir)
+    fig5_top3_family_share(t3, out_dir=out_dir)
+
+
+def run_extended_figures(
+    tables_dir: Path = TABLES_DIR,
+    out_dir: Path = RESULTS_FIGURES_DIR,
+    *,
+    require: bool = True,
+) -> bool:
+    ext_ms_path = tables_dir / "extended_metrics_summary.csv"
+    ext_ra_path = tables_dir / "extended_rejection_aut.csv"
+    missing = [str(p) for p in (ext_ms_path, ext_ra_path) if not p.exists()]
+    if missing:
+        if require:
+            raise FileNotFoundError(f"Extended figure inputs missing: {', '.join(missing)}")
+        print(
+            "Notice: skipping extended figures because extended CSVs are not present "
+            f"({', '.join(Path(m).name for m in missing)})."
+        )
+        return False
+
+    ext_ms = pd.read_csv(ext_ms_path)
+    ext_ra = pd.read_csv(ext_ra_path)
+    fig6_extended_model_comparison(ext_ms, out_dir=out_dir)
+    fig7_extended_calibration_rejection_aut(ext_ra, out_dir=out_dir)
+    return True
+
+
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Generate FAMDrift baseline and extended benchmark summary figures from CSV tables.",
+    )
+    parser.add_argument(
+        "--mode",
+        choices=("baseline", "extended", "all"),
+        default="all",
+        help="Figure set to generate: baseline (docs/figures), extended (results/figures), or all (default).",
+    )
+    return parser.parse_args(argv)
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    tables_dir: Path = TABLES_DIR,
+    docs_out_dir: Path = OUT_DIR,
+    results_out_dir: Path = RESULTS_FIGURES_DIR,
+) -> None:
+    args = parse_args(argv)
     apply_style()
-    ms = pd.read_csv(TABLES_DIR / "metrics_summary.csv")
-    fc = pd.read_csv(TABLES_DIR / "family_matched_control_summary.csv")
-    dg = pd.read_csv(TABLES_DIR / "date_grouped_control_summary.csv")
-    lad = pd.read_csv(TABLES_DIR / "dedup_decomposition_ladder.csv")
-    r3e = pd.read_csv(TABLES_DIR / "et18_vs_et500.csv")
-    r3s = pd.read_csv(TABLES_DIR / "june15_2018_scenarios.csv")
-    t3 = pd.read_csv(TABLES_DIR / "top_family_shares.csv")
-
-    fig1_et18_regimes(ms)
-    fig2_dedup_ladder(ms, fc, dg, lad)
-    fig3_et18_vs_et500(r3e)
-    fig4_june15_scenarios(ms, r3s)
-    fig5_top3_family_share(t3)
+    if args.mode in ("baseline", "all"):
+        run_baseline_figures(tables_dir=tables_dir, out_dir=docs_out_dir)
+    if args.mode in ("extended", "all"):
+        run_extended_figures(
+            tables_dir=tables_dir,
+            out_dir=results_out_dir,
+            require=(args.mode == "extended"),
+        )
 
 
 if __name__ == "__main__":

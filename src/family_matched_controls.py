@@ -29,20 +29,23 @@ import sklearn
 from sklearn.ensemble import ExtraTreesClassifier
 
 from benchmark import (
-    BOOT_SEED,
     CUTOFF_YEAR,
     SEEDS,
     TABLES_DIR,
-    bootstrap_from_weights,
-    build_shared_date_cluster_mult,
     fit_rfecv_only,
-    point_metrics,
 )
 from data_prep import (
     apply_cutoff_filter,
     load_clean_base,
     make_dedup_dataset,
-    row_bytes_keys,
+)
+from eval_utils import (
+    BOOT_SEED,
+    aggregate_seed_and_boot_metrics,
+    bootstrap_from_weights,
+    build_shared_date_cluster_mult,
+    point_metrics,
+    seen_unseen_decomposition,
 )
 
 
@@ -85,7 +88,6 @@ def main() -> None:
         sms_idx = fam_to_idx["SMSreg"]
         X = data[feats].to_numpy(dtype=np.float32)
         y = np.array([fam_to_idx[f] for f in data["MalFamily"]], dtype=np.int32)
-        keys = np.array(row_bytes_keys(X), dtype=object)
         temporal_mask = (data["_h_year"] <= CUTOFF_YEAR).to_numpy()
 
         shared_date_mult, shared_date_inv, _ = build_shared_date_cluster_mult(
@@ -139,11 +141,10 @@ def main() -> None:
                 pres_ns = np.unique(yt_ns).astype(np.int32)
                 acc_ns, kap_ns, wf1_ns, mf1_ns, _ = point_metrics(yt_ns, pred_ns, n_classes, pres_ns)
 
-                seen_set = set(keys[tr])
-                seen = np.array([k in seen_set for k in keys[te]], dtype=bool)
-                seen_pct = 100.0 * float(seen.mean())
-                acc_seen = 100.0 * float((yt[seen] == pred[seen]).mean()) if seen.any() else float("nan")
-                acc_unseen = 100.0 * float((yt[~seen] == pred[~seen]).mean()) if (~seen).any() else float("nan")
+                dec = seen_unseen_decomposition(X[tr], X[te], yt, pred)
+                seen_pct = dec["s_pct"]
+                acc_seen = dec["a_s_pct"]
+                acc_unseen = dec["a_u_pct"]
                 n_dates = int(data["_h_str"].iloc[te_idx].nunique())
                 n_dates_ns = int(data["_h_str"].iloc[te_idx[no_sms]].nunique())
 
@@ -184,7 +185,7 @@ def main() -> None:
                 extra_store["excl_SMSreg"][an]["n_unique_dates"].append(n_dates_ns)
                 extra_store["excl_SMSreg"][an]["n_features"].append(int(rfecv.n_features_))
 
-                # Date-clustered bootstrap via benchmark.bootstrap_from_weights
+                # Date-clustered bootstrap via eval_utils.bootstrap_from_weights
                 dbw = shared_date_mult[:, shared_date_inv[te_idx]]
                 dbo_all, _, _ = bootstrap_from_weights(yt, {"ET18": pred}, n_classes, present, dbw, train_maj)
                 boot_store["all"][an]["date"].append(dbo_all["ET18"])
@@ -215,8 +216,7 @@ def main() -> None:
         for scope in ("all", "excl_SMSreg"):
             for an in arm_names:
                 pts = pts_store[scope][an]
-                db_avg = np.mean(boot_store[scope][an]["date"], axis=0)
-                d_lo, d_hi = np.percentile(db_avg, 2.5, axis=0), np.percentile(db_avg, 97.5, axis=0)
+                agg = aggregate_seed_and_boot_metrics(pts, boot_store[scope][an]["date"], round_digits=4)
                 ex = extra_store[scope][an]
                 summary_rows.append({
                     "arm": an,
@@ -226,22 +226,7 @@ def main() -> None:
                     "n_present_fams": int(round(float(np.mean(ex["n_present_fams"])))),
                     "n_unique_dates_mean": round(float(np.mean(ex["n_unique_dates"])), 1),
                     "n_features_mean": round(float(np.mean(ex["n_features"])), 2),
-                    "acc_mean": round(float(np.mean([p[0] for p in pts])), 4),
-                    "acc_std": round(float(np.std([p[0] for p in pts], ddof=1)), 4),
-                    "acc_date_ci_lo": round(float(d_lo[0]), 4),
-                    "acc_date_ci_hi": round(float(d_hi[0]), 4),
-                    "kappa_mean": round(float(np.mean([p[1] for p in pts])), 4),
-                    "kappa_std": round(float(np.std([p[1] for p in pts], ddof=1)), 4),
-                    "kappa_date_ci_lo": round(float(d_lo[1]), 4),
-                    "kappa_date_ci_hi": round(float(d_hi[1]), 4),
-                    "wf1_mean": round(float(np.mean([p[2] for p in pts])), 4),
-                    "wf1_std": round(float(np.std([p[2] for p in pts], ddof=1)), 4),
-                    "wf1_date_ci_lo": round(float(d_lo[2]), 4),
-                    "wf1_date_ci_hi": round(float(d_hi[2]), 4),
-                    "mf1_present_mean": round(float(np.mean([p[3] for p in pts])), 4),
-                    "mf1_present_std": round(float(np.std([p[3] for p in pts], ddof=1)), 4),
-                    "mf1_present_date_ci_lo": round(float(d_lo[3]), 4),
-                    "mf1_present_date_ci_hi": round(float(d_hi[3]), 4),
+                    **agg,
                     "seen_pct_mean": round(float(np.mean(ex["seen_pct"])), 4) if scope == "all" else np.nan,
                     "acc_seen_mean": round(float(np.nanmean(ex["acc_seen"])), 4) if scope == "all" else np.nan,
                     "acc_unseen_mean": round(float(np.nanmean(ex["acc_unseen"])), 4) if scope == "all" else np.nan,

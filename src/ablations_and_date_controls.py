@@ -19,30 +19,56 @@ Usage:
     python src/ablations_and_date_controls.py
 """
 
+from bisect import bisect_left, insort
 import time
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import ExtraTreesClassifier
 
-from benchmark import (
-    BOOT_SEED,
-    CUTOFF_YEAR,
-    N_BOOT,
-    SEEDS,
-    TABLES_DIR,
-    bootstrap_from_weights,
-    build_date_cluster_boot_weights,
-    build_shared_date_cluster_mult,
-    fit_rfecv_only,
-    make_models,
-    point_metrics,
-)
-from data_prep import (
-    apply_cutoff_filter,
-    load_clean_base,
-    make_dedup_dataset,
-    row_bytes_keys,
-)
+try:
+    from benchmark import (
+        CUTOFF_YEAR,
+        SEEDS,
+        TABLES_DIR,
+        fit_rfecv_only,
+        make_models,
+    )
+    from data_prep import (
+        apply_cutoff_filter,
+        load_clean_base,
+        make_dedup_dataset,
+    )
+    from eval_utils import (
+        BOOT_SEED,
+        aggregate_seed_and_boot_metrics,
+        bootstrap_from_weights,
+        build_date_cluster_boot_weights,
+        build_shared_date_cluster_mult,
+        point_metrics,
+        seen_unseen_decomposition,
+    )
+except ImportError:  # pragma: no cover
+    from src.benchmark import (
+        CUTOFF_YEAR,
+        SEEDS,
+        TABLES_DIR,
+        fit_rfecv_only,
+        make_models,
+    )
+    from src.data_prep import (
+        apply_cutoff_filter,
+        load_clean_base,
+        make_dedup_dataset,
+    )
+    from src.eval_utils import (
+        BOOT_SEED,
+        aggregate_seed_and_boot_metrics,
+        bootstrap_from_weights,
+        build_date_cluster_boot_weights,
+        build_shared_date_cluster_mult,
+        point_metrics,
+        seen_unseen_decomposition,
+    )
 
 
 def solve_date_grouped_partition(
@@ -58,74 +84,133 @@ def solve_date_grouped_partition(
     a randomized seed initialization via simulated annealing + greedy polish.
     """
     rng = np.random.default_rng(seed)
-    n_dates, _ = M.shape
-    zero_fams = target == 0
-    pos_fams = target > 0
-    elig_idx = np.flatnonzero(~M[:, zero_fams].any(axis=1))
-    elig_rows = int(M[elig_idx].sum())
-    p_init = min(0.8, max(0.05, float(target.sum()) / max(1, elig_rows)))
+    M_arr = np.asarray(M, dtype=np.int64)
+    tgt_arr = np.asarray(target, dtype=np.int64)
+    n_dates, _ = M_arr.shape
+    zero_fams = tgt_arr == 0
+    pos_fams = tgt_arr > 0
+    elig_idx = np.flatnonzero(~M_arr[:, zero_fams].any(axis=1))
+    n_elig = len(elig_idx)
+    elig_rows = int(M_arr[elig_idx].sum())
+    p_init = min(0.8, max(0.05, float(tgt_arr.sum()) / max(1, elig_rows)))
     in_test = np.zeros(n_dates, dtype=bool)
-    in_test[elig_idx] = rng.random(len(elig_idx)) < p_init
+    in_test[elig_idx] = rng.random(n_elig) < p_init
 
-    cur = M[in_test].sum(axis=0).astype(np.int64)
+    pos_idx = np.flatnonzero(pos_fams)
+    tgt_pos = tgt_arr[pos_idx].tolist()
+    cur_pos = M_arr[in_test][:, pos_idx].sum(axis=0).astype(np.int64).tolist()
 
-    def loss(vec: np.ndarray) -> float:
-        l1 = float(np.abs(vec[pos_fams] - target[pos_fams]).sum())
-        miss = float(((vec[pos_fams] == 0) & (target[pos_fams] > 0)).sum()) * 50.0
-        return l1 + miss
+    # Precompute sparse (pos_fam_index, count) pairs for each eligible date cluster.
+    M_elig_pos = M_arr[:, pos_idx]
+    elig_list = elig_idx.tolist()
+    sparse_rows: dict[int, list[tuple[int, int]]] = {}
+    for d in elig_list:
+        row = M_elig_pos[d]
+        nz = np.flatnonzero(row)
+        sparse_rows[d] = [(int(j), int(row[j])) for j in nz]
 
-    cur_loss = loss(cur)
-    best_in = in_test.copy()
+    in_test_list = in_test.tolist()
+    te_list = [d for d in elig_list if in_test_list[d]]
+    tr_list = [d for d in elig_list if not in_test_list[d]]
+    n_in_test_elig = len(te_list)
+
+    cur_loss = float(sum(abs(c - t) + (50 if c == 0 else 0) for c, t in zip(cur_pos, tgt_pos)))
+    best_in = in_test_list.copy()
     best_loss = cur_loss
+
+    def _delta_only(d: int, sign: int) -> int:
+        dl = 0
+        for j, cnt in sparse_rows[d]:
+            old_v = cur_pos[j]
+            new_v = old_v + sign * cnt
+            t = tgt_pos[j]
+            dl += abs(new_v - t) - abs(old_v - t)
+            if new_v == 0:
+                dl += 50
+            if old_v == 0:
+                dl -= 50
+        return dl
+
+    def _apply_and_delta(d: int, sign: int) -> int:
+        dl = 0
+        for j, cnt in sparse_rows[d]:
+            old_v = cur_pos[j]
+            new_v = old_v + sign * cnt
+            t = tgt_pos[j]
+            dl += abs(new_v - t) - abs(old_v - t)
+            if new_v == 0:
+                dl += 50
+            if old_v == 0:
+                dl -= 50
+            cur_pos[j] = new_v
+        return dl
 
     for step in range(n_iters):
         temp = max(0.05, 3.0 * (1.0 - step / n_iters))
-        if rng.random() < 0.7 or not in_test[elig_idx].any() or in_test[elig_idx].all():
-            d = int(elig_idx[rng.integers(len(elig_idx))])
-            delta = -M[d] if in_test[d] else M[d]
-            cand = cur + delta
-            cl = loss(cand)
-            diff = cl - cur_loss
+        if rng.random() < 0.7 or n_in_test_elig == 0 or n_in_test_elig == n_elig:
+            d = elig_list[int(rng.integers(n_elig))]
+            sign = -1 if in_test_list[d] else 1
+            diff = float(_delta_only(d, sign))
             if diff <= 0 or rng.random() < np.exp(-diff / temp):
-                in_test[d] = ~in_test[d]
-                cur = cand
-                cur_loss = cl
+                for j, cnt in sparse_rows[d]:
+                    cur_pos[j] += sign * cnt
+                if sign < 0:
+                    in_test_list[d] = False
+                    te_list.pop(bisect_left(te_list, d))
+                    insort(tr_list, d)
+                    n_in_test_elig -= 1
+                else:
+                    in_test_list[d] = True
+                    tr_list.pop(bisect_left(tr_list, d))
+                    insort(te_list, d)
+                    n_in_test_elig += 1
+                cur_loss += diff
                 if cur_loss < best_loss:
                     best_loss = cur_loss
-                    best_in = in_test.copy()
+                    best_in = in_test_list.copy()
         else:
-            te_elig = elig_idx[in_test[elig_idx]]
-            tr_elig = elig_idx[~in_test[elig_idx]]
-            d_out = int(te_elig[rng.integers(len(te_elig))])
-            d_in = int(tr_elig[rng.integers(len(tr_elig))])
-            cand = cur - M[d_out] + M[d_in]
-            cl = loss(cand)
-            diff = cl - cur_loss
+            d_out = te_list[int(rng.integers(len(te_list)))]
+            d_in = tr_list[int(rng.integers(len(tr_list)))]
+            # Apply -M[d_out] then +M[d_in] sequentially so shared nonzero families
+            # preserve exact cur==0 50-pt transitions and abs() sign flips.
+            dl_out = _apply_and_delta(d_out, -1)
+            dl_in = _apply_and_delta(d_in, 1)
+            diff = float(dl_out + dl_in)
             if diff <= 0 or rng.random() < np.exp(-diff / temp):
-                in_test[d_out] = False
-                in_test[d_in] = True
-                cur = cand
-                cur_loss = cl
+                in_test_list[d_out] = False
+                in_test_list[d_in] = True
+                te_list.pop(bisect_left(te_list, d_out))
+                insort(te_list, d_in)
+                tr_list.pop(bisect_left(tr_list, d_in))
+                insort(tr_list, d_out)
+                cur_loss += diff
                 if cur_loss < best_loss:
                     best_loss = cur_loss
-                    best_in = in_test.copy()
+                    best_in = in_test_list.copy()
+            else:
+                for j, cnt in sparse_rows[d_in]:
+                    cur_pos[j] -= cnt
+                for j, cnt in sparse_rows[d_out]:
+                    cur_pos[j] += cnt
 
-    in_test = best_in.copy()
-    cur = M[in_test].sum(axis=0).astype(np.int64)
-    cur_loss = loss(cur)
+    in_test_list = best_in.copy()
+    in_test = np.array(in_test_list, dtype=bool)
+    cur_pos = M_elig_pos[in_test].sum(axis=0).astype(np.int64).tolist()
+    cur_loss = float(sum(abs(c - t) + (50 if c == 0 else 0) for c, t in zip(cur_pos, tgt_pos)))
     improved = True
     while improved:
         improved = False
-        for d in rng.permutation(elig_idx):
-            delta = -M[d] if in_test[d] else M[d]
-            cand = cur + delta
-            cl = loss(cand)
-            if cl < cur_loss:
-                in_test[d] = ~in_test[d]
-                cur = cand
-                cur_loss = cl
+        for d_np in rng.permutation(elig_idx):
+            d = int(d_np)
+            sign = -1 if in_test_list[d] else 1
+            dl = _delta_only(d, sign)
+            if dl < 0:
+                for j, cnt in sparse_rows[d]:
+                    cur_pos[j] += sign * cnt
+                in_test_list[d] = not in_test_list[d]
+                cur_loss += float(dl)
                 improved = True
-    return in_test
+    return np.array(in_test_list, dtype=bool)
 
 
 def eval_et18_vs_et500(
@@ -156,49 +241,48 @@ def eval_et18_vs_et500(
     out_rows = []
     for n_est in (18, 500):
         t0 = time.perf_counter()
-        preds_all, pts_all, pts_ns = [], [], []
+        preds_all, preds_ns = {}, {}
+        pts_all, pts_ns = [], []
         sms_corr, sms_pred = [], []
-        db_sum = np.zeros((N_BOOT, 4), dtype=float)
-        db_ns_sum = np.zeros((N_BOOT, 4), dtype=float)
 
         for seed in SEEDS:
             et = ExtraTreesClassifier(n_estimators=n_est, random_state=seed, n_jobs=-1).fit(X_tr, y_tr)
             yp = et.predict(X_te).astype(np.int32)
-            preds_all.append(yp)
+            skey = str(seed)
+            preds_all[skey] = yp
+            preds_ns[skey] = yp[no_sms]
             pts_all.append(point_metrics(y_te, yp, n_classes, pres))
             pts_ns.append(point_metrics(y_te_ns, yp[no_sms], n_classes, pres_ns))
             sms_corr.append(int((yp[y_te == sms_idx] == sms_idx).sum()))
             sms_pred.append(int((yp == sms_idx).sum()))
 
-            db, _, _ = bootstrap_from_weights(y_te, {f"ET{n_est}": yp}, n_classes, pres, date_bw, tr_maj)
-            db_ns, _, _ = bootstrap_from_weights(y_te_ns, {f"ET{n_est}": yp[no_sms]}, n_classes, pres_ns, date_bw_ns, tr_maj)
-            db_sum += db[f"ET{n_est}"]
-            db_ns_sum += db_ns[f"ET{n_est}"]
+        db_all, _, _ = bootstrap_from_weights(y_te, preds_all, n_classes, pres, date_bw, tr_maj)
+        db_ns, _, _ = bootstrap_from_weights(y_te_ns, preds_ns, n_classes, pres_ns, date_bw_ns, tr_maj)
+        agg_all = aggregate_seed_and_boot_metrics(pts_all, [db_all[str(s)] for s in SEEDS], round_digits=4)
+        agg_ns = aggregate_seed_and_boot_metrics(pts_ns, [db_ns[str(s)] for s in SEEDS], round_digits=4)
 
-        d_lo, d_hi = np.percentile(db_sum / len(SEEDS), 2.5, axis=0), np.percentile(db_sum / len(SEEDS), 97.5, axis=0)
-        dns_lo, dns_hi = np.percentile(db_ns_sum / len(SEEDS), 2.5, axis=0), np.percentile(db_ns_sum / len(SEEDS), 97.5, axis=0)
         row = {
             "model": f"ET{n_est}_all172",
             "n_estimators": n_est,
             "n_test": len(y_te),
             "n_fams": int(len(pres)),
             "n_dates": n_dates,
-            "acc_mean": round(float(np.mean([p[0] for p in pts_all])), 4),
-            "acc_std": round(float(np.std([p[0] for p in pts_all], ddof=1)), 4),
-            "acc_date_ci_lo": round(float(d_lo[0]), 4),
-            "acc_date_ci_hi": round(float(d_hi[0]), 4),
-            "kappa_mean": round(float(np.mean([p[1] for p in pts_all])), 4),
-            "kappa_std": round(float(np.std([p[1] for p in pts_all], ddof=1)), 4),
-            "kappa_date_ci_lo": round(float(d_lo[1]), 4),
-            "kappa_date_ci_hi": round(float(d_hi[1]), 4),
-            "mf1_mean": round(float(np.mean([p[3] for p in pts_all])), 4),
-            "mf1_std": round(float(np.std([p[3] for p in pts_all], ddof=1)), 4),
-            "mf1_date_ci_lo": round(float(d_lo[3]), 4),
-            "mf1_date_ci_hi": round(float(d_hi[3]), 4),
-            "acc_excl_smsreg_mean": round(float(np.mean([p[0] for p in pts_ns])), 4),
-            "acc_excl_smsreg_std": round(float(np.std([p[0] for p in pts_ns], ddof=1)), 4),
-            "acc_excl_smsreg_date_ci_lo": round(float(dns_lo[0]), 4),
-            "acc_excl_smsreg_date_ci_hi": round(float(dns_hi[0]), 4),
+            "acc_mean": agg_all["acc_mean"],
+            "acc_std": agg_all["acc_std"],
+            "acc_date_ci_lo": agg_all["acc_date_ci_lo"],
+            "acc_date_ci_hi": agg_all["acc_date_ci_hi"],
+            "kappa_mean": agg_all["kappa_mean"],
+            "kappa_std": agg_all["kappa_std"],
+            "kappa_date_ci_lo": agg_all["kappa_date_ci_lo"],
+            "kappa_date_ci_hi": agg_all["kappa_date_ci_hi"],
+            "mf1_mean": agg_all["mf1_present_mean"],
+            "mf1_std": agg_all["mf1_present_std"],
+            "mf1_date_ci_lo": agg_all["mf1_present_date_ci_lo"],
+            "mf1_date_ci_hi": agg_all["mf1_present_date_ci_hi"],
+            "acc_excl_smsreg_mean": agg_ns["acc_mean"],
+            "acc_excl_smsreg_std": agg_ns["acc_std"],
+            "acc_excl_smsreg_date_ci_lo": agg_ns["acc_date_ci_lo"],
+            "acc_excl_smsreg_date_ci_hi": agg_ns["acc_date_ci_hi"],
             "sms_correct_mean": round(float(np.mean(sms_corr)), 2),
             "sms_correct_std": round(float(np.std(sms_corr, ddof=1)), 2),
             "sms_total": int((y_te == sms_idx).sum()),
@@ -260,31 +344,34 @@ def eval_june15_scenarios(
         yw = sc_y[sn]
         pres = sc_pres[sn]
         dbw, n_dates = build_date_cluster_boot_weights(sc_dates[sn], BOOT_SEED + 6150 + sum(ord(c) for c in sn))
+        sn_preds = {
+            f"{mname}__{s_i}": preds[sn][mname][s_i]
+            for mname in model_names
+            for s_i in range(len(SEEDS))
+        }
+        db_all, _, _ = bootstrap_from_weights(yw, sn_preds, n_classes, pres, dbw, tr_maj)
         for mname in model_names:
             pts = [point_metrics(yw, yp, n_classes, pres) for yp in preds[sn][mname]]
-            db_sum = np.zeros((N_BOOT, 4), dtype=float)
-            for s_i in range(len(SEEDS)):
-                db, _, _ = bootstrap_from_weights(yw, {mname: preds[sn][mname][s_i]}, n_classes, pres, dbw, tr_maj)
-                db_sum += db[mname]
-            d_lo, d_hi = np.percentile(db_sum / len(SEEDS), 2.5, axis=0), np.percentile(db_sum / len(SEEDS), 97.5, axis=0)
+            boot_list = [db_all[f"{mname}__{s_i}"] for s_i in range(len(SEEDS))]
+            agg = aggregate_seed_and_boot_metrics(pts, boot_list, round_digits=4)
             rows.append({
                 "scenario": sn,
                 "model": mname,
                 "n_rows": len(yw),
                 "n_present_fams": int(len(pres)),
                 "n_unique_dates": n_dates,
-                "acc_mean": round(float(np.mean([p[0] for p in pts])), 4),
-                "acc_std": round(float(np.std([p[0] for p in pts], ddof=1)), 4),
-                "acc_date_ci_lo": round(float(d_lo[0]), 4),
-                "acc_date_ci_hi": round(float(d_hi[0]), 4),
-                "kappa_mean": round(float(np.mean([p[1] for p in pts])), 4),
-                "kappa_std": round(float(np.std([p[1] for p in pts], ddof=1)), 4),
-                "kappa_date_ci_lo": round(float(d_lo[1]), 4),
-                "kappa_date_ci_hi": round(float(d_hi[1]), 4),
-                "mf1_present_mean": round(float(np.mean([p[3] for p in pts])), 4),
-                "mf1_present_std": round(float(np.std([p[3] for p in pts], ddof=1)), 4),
-                "mf1_present_date_ci_lo": round(float(d_lo[3]), 4),
-                "mf1_present_date_ci_hi": round(float(d_hi[3]), 4),
+                "acc_mean": agg["acc_mean"],
+                "acc_std": agg["acc_std"],
+                "acc_date_ci_lo": agg["acc_date_ci_lo"],
+                "acc_date_ci_hi": agg["acc_date_ci_hi"],
+                "kappa_mean": agg["kappa_mean"],
+                "kappa_std": agg["kappa_std"],
+                "kappa_date_ci_lo": agg["kappa_date_ci_lo"],
+                "kappa_date_ci_hi": agg["kappa_date_ci_hi"],
+                "mf1_present_mean": agg["mf1_present_mean"],
+                "mf1_present_std": agg["mf1_present_std"],
+                "mf1_present_date_ci_lo": agg["mf1_present_date_ci_lo"],
+                "mf1_present_date_ci_hi": agg["mf1_present_date_ci_hi"],
             })
 
     df_sc = pd.DataFrame(rows)
@@ -307,7 +394,6 @@ def eval_date_grouped_controls(df_shared: pd.DataFrame, df_dedup: pd.DataFrame, 
         sms_idx = fam_to_idx["SMSreg"]
         X = data[feats].to_numpy(dtype=np.float32)
         y = np.array([fam_to_idx[f] for f in data["MalFamily"]], dtype=np.int32)
-        keys = np.array(row_bytes_keys(X), dtype=object)
 
         dates = data["_h_str"].to_numpy()
         u_dates, inv = np.unique(dates, return_inverse=True)
@@ -353,11 +439,10 @@ def eval_date_grouped_controls(df_shared: pd.DataFrame, df_dedup: pd.DataFrame, 
             pres_ns = np.unique(yt_ns).astype(np.int32)
             acc_ns, kap_ns, wf1_ns, mf1_ns, _ = point_metrics(yt_ns, pred_ns, n_classes, pres_ns)
 
-            seen_set = set(keys[tr])
-            seen = np.array([k in seen_set for k in keys[te]], dtype=bool)
-            seen_pct = 100.0 * float(seen.mean())
-            acc_seen = 100.0 * float((yt[seen] == pred[seen]).mean()) if seen.any() else float("nan")
-            acc_unseen = 100.0 * float((yt[~seen] == pred[~seen]).mean()) if (~seen).any() else float("nan")
+            dec = seen_unseen_decomposition(X[tr], X[te], yt, pred)
+            seen_pct = dec["s_pct"]
+            acc_seen = dec["a_s_pct"]
+            acc_unseen = dec["a_u_pct"]
             n_dates = int(in_test_dates.sum())
             n_dates_ns = int(data["_h_str"].iloc[te_idx[no_sms]].nunique())
             pct_gt2016 = 100.0 * float((in_test_dates & is_2017plus_date).sum()) / max(1, n_dates)
@@ -407,9 +492,7 @@ def eval_date_grouped_controls(df_shared: pd.DataFrame, df_dedup: pd.DataFrame, 
             )
 
         for scope in ("all", "excl_SMSreg"):
-            pts = pts_store[scope]
-            db_avg = np.mean(boot_store[scope], axis=0)
-            d_lo, d_hi = np.percentile(db_avg, 2.5, axis=0), np.percentile(db_avg, 97.5, axis=0)
+            agg = aggregate_seed_and_boot_metrics(pts_store[scope], boot_store[scope], round_digits=4)
             ex = extra_store[scope]
             summary_rows.append({
                 "arm": arm_name, "scope": scope,
@@ -419,22 +502,22 @@ def eval_date_grouped_controls(df_shared: pd.DataFrame, df_dedup: pd.DataFrame, 
                 "n_unique_dates_mean": round(float(np.mean(ex["n_unique_dates"])), 1),
                 "pct_dates_gt2016_mean": round(float(np.mean(ex["pct_dates_gt2016"])), 2) if scope == "all" else np.nan,
                 "n_features_mean": round(float(np.mean(ex["n_features"])), 2),
-                "acc_mean": round(float(np.mean([p[0] for p in pts])), 4),
-                "acc_std": round(float(np.std([p[0] for p in pts], ddof=1)), 4),
-                "acc_date_ci_lo": round(float(d_lo[0]), 4),
-                "acc_date_ci_hi": round(float(d_hi[0]), 4),
-                "kappa_mean": round(float(np.mean([p[1] for p in pts])), 4),
-                "kappa_std": round(float(np.std([p[1] for p in pts], ddof=1)), 4),
-                "kappa_date_ci_lo": round(float(d_lo[1]), 4),
-                "kappa_date_ci_hi": round(float(d_hi[1]), 4),
-                "wf1_mean": round(float(np.mean([p[2] for p in pts])), 4),
-                "wf1_std": round(float(np.std([p[2] for p in pts], ddof=1)), 4),
-                "wf1_date_ci_lo": round(float(d_lo[2]), 4),
-                "wf1_date_ci_hi": round(float(d_hi[2]), 4),
-                "mf1_present_mean": round(float(np.mean([p[3] for p in pts])), 4),
-                "mf1_present_std": round(float(np.std([p[3] for p in pts], ddof=1)), 4),
-                "mf1_present_date_ci_lo": round(float(d_lo[3]), 4),
-                "mf1_present_date_ci_hi": round(float(d_hi[3]), 4),
+                "acc_mean": agg["acc_mean"],
+                "acc_std": agg["acc_std"],
+                "acc_date_ci_lo": agg["acc_date_ci_lo"],
+                "acc_date_ci_hi": agg["acc_date_ci_hi"],
+                "kappa_mean": agg["kappa_mean"],
+                "kappa_std": agg["kappa_std"],
+                "kappa_date_ci_lo": agg["kappa_date_ci_lo"],
+                "kappa_date_ci_hi": agg["kappa_date_ci_hi"],
+                "wf1_mean": agg["wf1_mean"],
+                "wf1_std": agg["wf1_std"],
+                "wf1_date_ci_lo": agg["wf1_date_ci_lo"],
+                "wf1_date_ci_hi": agg["wf1_date_ci_hi"],
+                "mf1_present_mean": agg["mf1_present_mean"],
+                "mf1_present_std": agg["mf1_present_std"],
+                "mf1_present_date_ci_lo": agg["mf1_present_date_ci_lo"],
+                "mf1_present_date_ci_hi": agg["mf1_present_date_ci_hi"],
                 "seen_pct_mean": round(float(np.mean(ex["seen_pct"])), 4) if scope == "all" else np.nan,
                 "acc_seen_mean": round(float(np.nanmean(ex["acc_seen"])), 4) if scope == "all" else np.nan,
                 "acc_unseen_mean": round(float(np.nanmean(ex["acc_unseen"])), 4) if scope == "all" else np.nan,

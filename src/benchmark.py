@@ -17,11 +17,19 @@ Executes:
 6. Summary PNG figures (300 DPI), RFECV Seed 42 curves, runtime log, and results/README.md.
 
 Usage:
-    python src/benchmark.py
+    python src/benchmark.py [--mode {baseline,extended,all}] [--cache-rfecv | --no-cache-rfecv] [--deterministic-rfecv] [--no-timing-diff]
 """
 
+from __future__ import annotations
+
+import argparse
+from collections.abc import Sequence
+import hashlib
+import json
+import os
 from pathlib import Path
 import time
+from typing import Any
 import lightgbm as lgb
 import matplotlib
 matplotlib.use("Agg")
@@ -34,18 +42,54 @@ from sklearn.ensemble import ExtraTreesClassifier, RandomForestClassifier
 from sklearn.feature_selection import RFECV
 from sklearn.model_selection import StratifiedKFold, StratifiedShuffleSplit
 
-from data_prep import (
-    GENERIC_FAMILIES,
-    apply_cutoff_filter,
-    filter_dataset,
-    format_env_summary,
-    get_feature_columns,
-    inspect_date_clusters,
-    load_clean_base,
-    load_real_malware,
-    make_dedup_dataset,
-    row_bytes_keys,
-)
+try:
+    from data_prep import (
+        GENERIC_FAMILIES,
+        apply_cutoff_filter,
+        filter_dataset,
+        format_env_summary,
+        get_feature_columns,
+        inspect_date_clusters,
+        load_clean_base,
+        load_real_malware,
+        make_dedup_dataset,
+        row_bytes_keys,
+    )
+    from eval_utils import (
+        BOOT_SEED,
+        N_BOOT,
+        aggregate_seed_and_boot_metrics,
+        bootstrap_from_weights,
+        build_date_cluster_boot_weights,
+        build_shared_date_cluster_mult,
+        cm_metrics,
+        point_metrics,
+        seen_unseen_decomposition,
+    )
+except ImportError:  # pragma: no cover
+    from src.data_prep import (
+        GENERIC_FAMILIES,
+        apply_cutoff_filter,
+        filter_dataset,
+        format_env_summary,
+        get_feature_columns,
+        inspect_date_clusters,
+        load_clean_base,
+        load_real_malware,
+        make_dedup_dataset,
+        row_bytes_keys,
+    )
+    from src.eval_utils import (
+        BOOT_SEED,
+        N_BOOT,
+        aggregate_seed_and_boot_metrics,
+        bootstrap_from_weights,
+        build_date_cluster_boot_weights,
+        build_shared_date_cluster_mult,
+        cm_metrics,
+        point_metrics,
+        seen_unseen_decomposition,
+    )
 
 BASE_DIR = Path(__file__).resolve().parents[1]
 RESULTS_DIR = BASE_DIR / "results"
@@ -53,8 +97,6 @@ TABLES_DIR = RESULTS_DIR / "tables"
 DIAG_DIR = RESULTS_DIR / "diagnostics"
 FIGURES_DIR = RESULTS_DIR / "figures"
 SEEDS = list(range(42, 52))
-N_BOOT = 1000
-BOOT_SEED = 20261212
 CUTOFF_YEAR = 2016
 
 
@@ -80,142 +122,229 @@ def make_models(seed: int) -> list[tuple[str, object]]:
     ]
 
 
-def fit_rfecv_only(X_tr: np.ndarray, y_tr: np.ndarray, seed: int) -> RFECV:
-    rf = RandomForestClassifier(n_estimators=50, random_state=seed, n_jobs=-1)
-    cv = StratifiedKFold(n_splits=3, shuffle=True, random_state=seed)
-    rfecv = RFECV(estimator=rf, step=5, cv=cv, scoring="accuracy", n_jobs=1)
-    rfecv.fit(X_tr, y_tr)
+class CachedRFECVResult:
+    """Lightweight RFECV-compatible object restored from disk cache."""
+
+    def __init__(
+        self,
+        support_: np.ndarray,
+        n_features_: int,
+        cv_results_: dict[str, np.ndarray],
+    ) -> None:
+        self.support_ = np.asarray(support_, dtype=bool)
+        self.n_features_ = int(n_features_)
+        self.cv_results_ = cv_results_
+
+    def transform(self, X: np.ndarray) -> np.ndarray:
+        return np.asarray(X)[:, self.support_]
+
+
+def _build_rfecv_estimator(
+    seed: int,
+    estimator_cfg: dict[str, Any] | None,
+    deterministic: bool,
+) -> RandomForestClassifier | ExtraTreesClassifier:
+    cfg = dict(estimator_cfg) if estimator_cfg is not None else {}
+    est_kind = str(cfg.pop("type", cfg.pop("estimator", cfg.pop("name", "rf")))).lower()
+    cfg.setdefault("n_estimators", 50)
+    cfg.setdefault("random_state", int(seed))
+    if deterministic:
+        cfg["n_jobs"] = 1
+    else:
+        cfg.setdefault("n_jobs", -1)
+
+    if est_kind in ("rf", "randomforest", "randomforestclassifier"):
+        return RandomForestClassifier(**cfg)
+    if est_kind in ("et", "extratrees", "extratreesclassifier"):
+        return ExtraTreesClassifier(**cfg)
+    raise ValueError(f"Unsupported RFECV estimator type {est_kind!r}; expected 'rf' or 'et'.")
+
+
+def _prepare_rfecv_cv(cv: int | Any, seed: int) -> tuple[Any, dict[str, Any]]:
+    if isinstance(cv, (int, np.integer)):
+        n_splits = int(cv)
+        return (
+            StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=int(seed)),
+            {"kind": "StratifiedKFold", "n_splits": n_splits, "shuffle": True},
+        )
+    if hasattr(cv, "split"):
+        params = cv.get_params() if hasattr(cv, "get_params") else repr(cv)
+        return cv, {"kind": type(cv).__name__, "params": params}
+
+    splits = [(np.ascontiguousarray(tr), np.ascontiguousarray(va)) for tr, va in cv]
+    split_hashes = [
+        [
+            list(tr.shape),
+            str(tr.dtype),
+            hashlib.sha256(tr).hexdigest(),
+            list(va.shape),
+            str(va.dtype),
+            hashlib.sha256(va).hexdigest(),
+        ]
+        for tr, va in splits
+    ]
+    return splits, {"kind": "explicit_splits", "splits": split_hashes}
+
+
+def fit_rfecv_only(
+    X_tr: np.ndarray,
+    y_tr: np.ndarray,
+    seed: int,
+    step: int = 5,
+    cv: int | Any = 3,
+    estimator_cfg: dict[str, Any] | None = None,
+    scoring: str = "accuracy",
+    use_cache: bool | None = None,
+    deterministic: bool | None = None,
+) -> RFECV | CachedRFECVResult:
+    """Fit RFECV (with optional disk caching under results/cache and deterministic n_jobs=1)."""
+    cache_enabled = (
+        os.environ.get("FAMDRIFT_CACHE_RFECV", "1") != "0"
+        if use_cache is None
+        else bool(use_cache)
+    )
+    det_flag = (
+        os.environ.get("FAMDRIFT_DETERMINISTIC_RFECV", "0") == "1"
+        if deterministic is None
+        else bool(deterministic)
+    )
+
+    X_arr = np.ascontiguousarray(X_tr)
+    y_arr = np.ascontiguousarray(y_tr)
+    cv_obj, cv_sig = _prepare_rfecv_cv(cv, seed)
+
+    cache_dir = RESULTS_DIR / "cache"
+    key_payload = {
+        "x_sha256": hashlib.sha256(X_arr).hexdigest(),
+        "x_shape": list(X_arr.shape),
+        "x_dtype": str(X_arr.dtype),
+        "y_sha256": hashlib.sha256(y_arr).hexdigest(),
+        "y_shape": list(y_arr.shape),
+        "y_dtype": str(y_arr.dtype),
+        "step": step,
+        "cv": cv_sig,
+        "scoring": scoring,
+        "estimator_cfg": estimator_cfg,
+        "seed": int(seed),
+        "deterministic": det_flag,
+    }
+    cache_key = hashlib.sha256(
+        json.dumps(key_payload, sort_keys=True, default=str).encode("utf-8")
+    ).hexdigest()[:32]
+    cache_path = cache_dir / f"rfecv_{cache_key}.npz"
+
+    if cache_enabled and cache_path.exists():
+        with np.load(cache_path, allow_pickle=False) as cached:
+            return CachedRFECVResult(
+                support_=np.array(cached["support_"], dtype=bool),
+                n_features_=int(cached["n_features_"]),
+                cv_results_={
+                    "n_features": np.array(cached["cv_n_features"], dtype=int),
+                    "mean_test_score": np.array(cached["cv_mean_test_score"], dtype=np.float64),
+                    "std_test_score": np.array(cached["cv_std_test_score"], dtype=np.float64),
+                },
+            )
+
+    est = _build_rfecv_estimator(seed=seed, estimator_cfg=estimator_cfg, deterministic=det_flag)
+    rfecv = RFECV(estimator=est, step=step, cv=cv_obj, scoring=scoring, n_jobs=1)
+    rfecv.fit(X_arr, y_arr)
+
+    if cache_enabled:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        tmp_path = cache_dir / f"rfecv_{cache_key}.{os.getpid()}.tmp.npz"
+        np.savez_compressed(
+            tmp_path,
+            support_=np.asarray(rfecv.support_, dtype=bool),
+            n_features_=np.asarray(int(rfecv.n_features_), dtype=np.int64),
+            cv_n_features=np.asarray(rfecv.cv_results_["n_features"], dtype=np.int64),
+            cv_mean_test_score=np.asarray(rfecv.cv_results_["mean_test_score"], dtype=np.float64),
+            cv_std_test_score=np.asarray(rfecv.cv_results_["std_test_score"], dtype=np.float64),
+        )
+        os.replace(tmp_path, cache_path)
+
     return rfecv
 
 
-def cm_metrics(
-    cm: np.ndarray,
-    present_labels: np.ndarray,
-) -> tuple[float, float, float, float, float]:
-    """Return (acc, kappa, weighted_f1, macro_f1_present, test_majority_acc) in % from C x C CM."""
-    n = float(cm.sum())
-    row_sums = cm.sum(axis=1).astype(float)
-    col_sums = cm.sum(axis=0).astype(float)
-    tp = np.diag(cm).astype(float)
-
-    acc = float(tp.sum() / n)
-    pe = float(np.dot(row_sums, col_sums) / (n * n))
-    kappa = (acc - pe) / (1.0 - pe) if pe < 1.0 else 0.0
-
-    denom = 2.0 * tp + (col_sums - tp) + (row_sums - tp)
-    f1_c = np.divide(2.0 * tp, denom, out=np.zeros_like(tp, dtype=float), where=denom > 0)
-    wf1 = float(np.dot(f1_c, row_sums) / n)
-    mf1 = float(f1_c[present_labels].mean()) if len(present_labels) > 0 else float("nan")
-    maj_acc = float(row_sums.max() / n)
-    return 100.0 * acc, 100.0 * kappa, 100.0 * wf1, 100.0 * mf1, 100.0 * maj_acc
+def _round_or_nan(val: float, digits: int = 4) -> float:
+    fval = float(val)
+    return float("nan") if np.isnan(fval) else round(fval, digits)
 
 
-def point_metrics(
-    y_true: np.ndarray,
-    y_pred: np.ndarray,
-    n_classes: int,
-    present_labels: np.ndarray,
-) -> tuple[float, float, float, float, float]:
-    cm = np.bincount(y_true * n_classes + y_pred, minlength=n_classes * n_classes).reshape(n_classes, n_classes)
-    return cm_metrics(cm, present_labels)
-
-
-def build_date_cluster_boot_weights(date_strs: np.ndarray, seed: int) -> tuple[np.ndarray, int]:
-    """Resample distinct HighestModDate strings with replacement and map back to row weights."""
-    _, inv = np.unique(date_strs, return_inverse=True)
-    n_dates = int(inv.max() + 1)
-    rng = np.random.default_rng(seed)
-    date_mult = rng.multinomial(n_dates, np.full(n_dates, 1.0 / n_dates), size=N_BOOT).astype(np.float64)
-    row_weights = date_mult[:, inv]
-    return row_weights, n_dates
-
-
-def build_shared_date_cluster_mult(all_date_strs: np.ndarray, seed: int) -> tuple[np.ndarray, np.ndarray, int]:
-    """Draw one shared cluster-multinomial table over all unique dates for cross-seed consistent bootstrap."""
-    _, inv = np.unique(all_date_strs, return_inverse=True)
-    n_dates = int(inv.max() + 1)
-    rng = np.random.default_rng(seed)
-    date_mult = rng.multinomial(n_dates, np.full(n_dates, 1.0 / n_dates), size=N_BOOT).astype(np.float64)
-    return date_mult, inv, n_dates
-
-
-def bootstrap_from_weights(
-    y_true: np.ndarray,
-    preds_by_model: dict[str, np.ndarray],
-    n_classes: int,
-    present_labels: np.ndarray,
-    boot_weights: np.ndarray,
-    train_maj_cls: int = 0,
-) -> tuple[dict[str, np.ndarray], np.ndarray, np.ndarray]:
-    """Return (model -> (B, 4) [acc, kappa, wf1, mf1], (B,) test_maj_acc, (B,) train_maj_acc)."""
-    n_boot = boot_weights.shape[0]
-    test_maj_arr = np.empty(n_boot, dtype=float)
-    train_maj_arr = np.empty(n_boot, dtype=float)
-    out = {m: np.empty((n_boot, 4), dtype=float) for m in preds_by_model}
-    pairs = {m: y_true * n_classes + yp for m, yp in preds_by_model.items()}
-    cc = n_classes * n_classes
-
-    for b in range(n_boot):
-        w = boot_weights[b]
-        w_sum = float(w.sum())
-        true_counts = np.bincount(y_true, weights=w, minlength=n_classes)
-        test_maj_arr[b] = 100.0 * float(true_counts.max() / w_sum)
-        train_maj_arr[b] = 100.0 * float(true_counts[train_maj_cls] / w_sum)
-        for m, p_idx in pairs.items():
-            cm = np.bincount(p_idx, weights=w, minlength=cc).reshape(n_classes, n_classes)
-            # Recompute present families per bootstrap resample (intersected with target present_labels)
-            # so omitted rare families are excluded from Macro-F1 instead of injecting 0.0.
-            active_present = present_labels[cm.sum(axis=1)[present_labels] > 0]
-            acc, kap, wf1, mf1, _ = cm_metrics(cm, active_present)
-            out[m][b, 0] = acc
-            out[m][b, 1] = kap
-            out[m][b, 2] = wf1
-            out[m][b, 3] = mf1
-    return out, test_maj_arr, train_maj_arr
-
-
-def seen_unseen_decomposition(
-    X_tr: np.ndarray,
-    X_te: np.ndarray,
-    y_te: np.ndarray,
-    y_pred: np.ndarray,
-) -> dict[str, float]:
-    tr_keys = set(row_bytes_keys(X_tr))
-    te_keys = row_bytes_keys(X_te)
-    is_seen = np.array([k in tr_keys for k in te_keys], dtype=bool)
-    n_te = len(y_te)
-    n_seen = int(is_seen.sum())
-    s = n_seen / n_te
-    a_s = 100.0 * float((y_te[is_seen] == y_pred[is_seen]).mean()) if n_seen > 0 else float("nan")
-    a_u = 100.0 * float((y_te[~is_seen] == y_pred[~is_seen]).mean()) if n_seen < n_te else float("nan")
-    acc = 100.0 * float((y_te == y_pred).mean())
-    seen_lift = s * (a_s - a_u) if (not np.isnan(a_s) and not np.isnan(a_u)) else 0.0
+def _make_metrics_record(
+    regime: str,
+    window: str,
+    model: str,
+    n_rows: int,
+    n_present_fams: int,
+    n_unique_dates: int,
+    agg: dict[str, float],
+    test_maj_acc: float,
+    test_maj_ci: tuple[float, float] | np.ndarray,
+    train_maj_acc: float,
+    train_maj_ci: tuple[float, float] | np.ndarray,
+) -> dict[str, Any]:
     return {
-        "n_test": float(n_te),
-        "s_pct": 100.0 * s,
-        "a_s_pct": a_s,
-        "a_u_pct": a_u,
-        "acc_pct": acc,
-        "term_au_pct": a_u,
-        "term_seen_lift_pct": seen_lift,
+        "regime": regime,
+        "window": window,
+        "model": model,
+        "n_rows": int(n_rows),
+        "n_present_fams": int(n_present_fams),
+        "n_unique_dates": int(n_unique_dates),
+        **agg,
+        "test_maj_acc": _round_or_nan(test_maj_acc),
+        "test_maj_date_ci_lo": _round_or_nan(test_maj_ci[0]),
+        "test_maj_date_ci_hi": _round_or_nan(test_maj_ci[1]),
+        "train_maj_acc": _round_or_nan(train_maj_acc),
+        "train_maj_date_ci_lo": _round_or_nan(train_maj_ci[0]),
+        "train_maj_date_ci_hi": _round_or_nan(train_maj_ci[1]),
     }
 
 
-def extract_curve_df(rfecv: RFECV, label: str) -> pd.DataFrame:
+def _make_decomp_record(
+    regime: str,
+    window: str,
+    decomp_list: list[dict[str, float]],
+    n_test_override: int | None = None,
+) -> dict[str, Any]:
+    return {
+        "regime": regime,
+        "window": window,
+        "n_test": int(n_test_override) if n_test_override is not None else int(decomp_list[0]["n_test"]),
+        "s_pct": round(float(np.mean([d["s_pct"] for d in decomp_list])), 4),
+        "a_s_pct": round(float(np.mean([d["a_s_pct"] for d in decomp_list])), 4),
+        "a_u_pct": round(float(np.mean([d["a_u_pct"] for d in decomp_list])), 4),
+        "acc_pct": round(float(np.mean([d["acc_pct"] for d in decomp_list])), 4),
+        "term_au_pct": round(float(np.mean([d["term_au_pct"] for d in decomp_list])), 4),
+        "term_seen_lift_pct": round(float(np.mean([d["term_seen_lift_pct"] for d in decomp_list])), 4),
+    }
+
+
+def extract_curve_df(rfecv: RFECV | CachedRFECVResult, label: str) -> pd.DataFrame:
     return pd.DataFrame({
         "regime": label,
-        "n_features": rfecv.cv_results_["n_features"].astype(int),
+        "n_features": np.asarray(rfecv.cv_results_["n_features"], dtype=int),
         "selected_n_features": int(rfecv.n_features_),
-        "mean_cv_acc": rfecv.cv_results_["mean_test_score"].astype(float),
-        "std_cv_acc": rfecv.cv_results_["std_test_score"].astype(float),
+        "mean_cv_acc": np.asarray(rfecv.cv_results_["mean_test_score"], dtype=float),
+        "std_cv_acc": np.asarray(rfecv.cv_results_["std_test_score"], dtype=float),
     })
 
 
-def main() -> None:
+def run_baseline(
+    use_cache: bool | None = None,
+    deterministic: bool | None = None,
+    no_timing_diff: bool = False,
+) -> None:
     TABLES_DIR.mkdir(parents=True, exist_ok=True)
     DIAG_DIR.mkdir(parents=True, exist_ok=True)
     FIGURES_DIR.mkdir(parents=True, exist_ok=True)
     t_total = time.perf_counter()
+
+    def _log_step(msg: str, elapsed: float | None = None) -> None:
+        if no_timing_diff or elapsed is None:
+            log_lines.append(msg)
+        else:
+            log_lines.append(f"{msg}: {elapsed:.2f}s")
+
     log_lines: list[str] = [
         "=== BENCHMARK REPRODUCIBILITY & TIMING LOG ===",
         f"Environment: numpy={np.__version__}, pandas={pd.__version__}, scikit-learn={sklearn.__version__}, "
@@ -247,7 +376,7 @@ def main() -> None:
             "\n\n".join([env_txt, cluster_txt, cascade_txt]) + "\n", encoding="utf-8"
         )
     del df_raw
-    log_lines.append(f"[1] Dataset filter manifest: {time.perf_counter() - t0:.2f}s")
+    _log_step("[1] Dataset filter manifest", time.perf_counter() - t0)
 
     df_base, feature_cols = load_clean_base()
     df_shared, kept_fams = apply_cutoff_filter(df_base, CUTOFF_YEAR)
@@ -379,7 +508,7 @@ def main() -> None:
     et18_decomp_temp: dict[str, list[dict[str, float]]] = {wn: [] for wn, _ in temp_windows}
 
     for s_i, seed in enumerate(SEEDS):
-        rfecv = fit_rfecv_only(X_tr_t, y_tr_t, seed)
+        rfecv = fit_rfecv_only(X_tr_t, y_tr_t, seed, use_cache=use_cache, deterministic=deterministic)
         sel = rfecv.support_
         if seed == 42:
             curve_dfs.append(extract_curve_df(rfecv, "PRIMARY_TEMPORAL_cutoff_2016"))
@@ -412,71 +541,43 @@ def main() -> None:
         n_w = len(yw)
         date_bw, n_dates_w = build_date_cluster_boot_weights(win_dates_t[wn], BOOT_SEED + 777 + sum(ord(c) for c in wn))
 
-        # Majority baselines (test-majority oracle & train-majority baseline)
+        # Majority baselines (test-majority oracle & train-majority baseline) hoisted with all (model, seed) draws
         maj_pt = 100.0 * float(np.bincount(yw, minlength=n_classes).max() / n_w)
         tr_maj_pt = 100.0 * float((yw == train_maj_cls_t).mean())
-        _, maj_date_b, tr_maj_date_b = bootstrap_from_weights(
-            yw, {"ET18": win_preds_t[wn]["ET18"][0]}, n_classes, pres, date_bw, train_maj_cls=train_maj_cls_t
+        preds_for_win = {
+            f"{mname}__s{s_i}": win_preds_t[wn][mname][s_i]
+            for mname in model_names
+            for s_i in range(len(SEEDS))
+        }
+        dbo, maj_date_b, tr_maj_date_b = bootstrap_from_weights(
+            yw, preds_for_win, n_classes, pres, date_bw, train_maj_cls=train_maj_cls_t
         )
         maj_d_lo, maj_d_hi = np.percentile(maj_date_b, [2.5, 97.5])
         tr_maj_d_lo, tr_maj_d_hi = np.percentile(tr_maj_date_b, [2.5, 97.5])
 
         for mname in model_names:
             pts = [point_metrics(yw, yp, n_classes, pres) for yp in win_preds_t[wn][mname]]
-            date_b_sum = np.zeros((N_BOOT, 4), dtype=float)
-            for s_i in range(len(SEEDS)):
-                db, _, _ = bootstrap_from_weights(yw, {mname: win_preds_t[wn][mname][s_i]}, n_classes, pres, date_bw, train_maj_cls_t)
-                date_b_sum += db[mname]
-            date_b_mean = date_b_sum / len(SEEDS)
-            d_lo = np.percentile(date_b_mean, 2.5, axis=0)
-            d_hi = np.percentile(date_b_mean, 97.5, axis=0)
-
-            metrics_records.append({
-                "regime": "temporal_le2016",
-                "window": wn,
-                "model": mname,
-                "n_rows": n_w,
-                "n_present_fams": int(len(pres)),
-                "n_unique_dates": n_dates_w,
-                "acc_mean": round(float(np.mean([p[0] for p in pts])), 4),
-                "acc_std": round(float(np.std([p[0] for p in pts], ddof=1)), 4),
-                "acc_date_ci_lo": round(float(d_lo[0]), 4),
-                "acc_date_ci_hi": round(float(d_hi[0]), 4),
-                "kappa_mean": round(float(np.mean([p[1] for p in pts])), 4),
-                "kappa_std": round(float(np.std([p[1] for p in pts], ddof=1)), 4),
-                "kappa_date_ci_lo": round(float(d_lo[1]), 4),
-                "kappa_date_ci_hi": round(float(d_hi[1]), 4),
-                "wf1_mean": round(float(np.mean([p[2] for p in pts])), 4),
-                "wf1_std": round(float(np.std([p[2] for p in pts], ddof=1)), 4),
-                "wf1_date_ci_lo": round(float(d_lo[2]), 4),
-                "wf1_date_ci_hi": round(float(d_hi[2]), 4),
-                "mf1_present_mean": round(float(np.mean([p[3] for p in pts])), 4),
-                "mf1_present_std": round(float(np.std([p[3] for p in pts], ddof=1)), 4),
-                "mf1_present_date_ci_lo": round(float(d_lo[3]), 4),
-                "mf1_present_date_ci_hi": round(float(d_hi[3]), 4),
-                "test_maj_acc": round(maj_pt, 4),
-                "test_maj_date_ci_lo": round(float(maj_d_lo), 4),
-                "test_maj_date_ci_hi": round(float(maj_d_hi), 4),
-                "train_maj_acc": round(tr_maj_pt, 4),
-                "train_maj_date_ci_lo": round(float(tr_maj_d_lo), 4),
-                "train_maj_date_ci_hi": round(float(tr_maj_d_hi), 4),
-            })
+            boot_list = [dbo[f"{mname}__s{s_i}"] for s_i in range(len(SEEDS))]
+            metrics_records.append(
+                _make_metrics_record(
+                    regime="temporal_le2016",
+                    window=wn,
+                    model=mname,
+                    n_rows=n_w,
+                    n_present_fams=int(len(pres)),
+                    n_unique_dates=n_dates_w,
+                    agg=aggregate_seed_and_boot_metrics(pts, boot_list, round_digits=4),
+                    test_maj_acc=maj_pt,
+                    test_maj_ci=(maj_d_lo, maj_d_hi),
+                    train_maj_acc=tr_maj_pt,
+                    train_maj_ci=(tr_maj_d_lo, tr_maj_d_hi),
+                )
+            )
 
         # ET18 decomposition row
-        dl = et18_decomp_temp[wn]
-        decomp_records.append({
-            "regime": "temporal_le2016",
-            "window": wn,
-            "n_test": int(dl[0]["n_test"]),
-            "s_pct": round(float(np.mean([d["s_pct"] for d in dl])), 4),
-            "a_s_pct": round(float(np.mean([d["a_s_pct"] for d in dl])), 4),
-            "a_u_pct": round(float(np.mean([d["a_u_pct"] for d in dl])), 4),
-            "acc_pct": round(float(np.mean([d["acc_pct"] for d in dl])), 4),
-            "term_au_pct": round(float(np.mean([d["term_au_pct"] for d in dl])), 4),
-            "term_seen_lift_pct": round(float(np.mean([d["term_seen_lift_pct"] for d in dl])), 4),
-        })
+        decomp_records.append(_make_decomp_record("temporal_le2016", wn, et18_decomp_temp[wn]))
 
-    log_lines.append(f"[2] Temporal <=2016 (10 seeds x 5 models + date-cluster bootstrap): {time.perf_counter() - t_step:.2f}s")
+    _log_step("[2] Temporal <=2016 (10 seeds x 5 models + date-cluster bootstrap)", time.perf_counter() - t_step)
     log_lines.append("  Train accuracies (%, mean +/- std): " + " | ".join(
         f"{m}={np.mean(temp_train_accs[m]):.2f}+/-{np.std(temp_train_accs[m], ddof=1):.2f}" for m in model_names
     ))
@@ -511,7 +612,7 @@ def main() -> None:
         train_maj_cls_r = int(np.bincount(y_tr, minlength=n_classes).argmax())
         rand_n_dates.append(int(df_shared["_h_str"].iloc[te_idx].nunique()))
 
-        rfecv = fit_rfecv_only(X_tr, y_tr, seed)
+        rfecv = fit_rfecv_only(X_tr, y_tr, seed, use_cache=use_cache, deterministic=deterministic)
         sel = rfecv.support_
         if seed == 42:
             curve_dfs.append(extract_curve_df(rfecv, "PRIMARY_RANDOM_cutoff_2016"))
@@ -545,78 +646,56 @@ def main() -> None:
         rand_train_maj_date_boot.append(tr_dmb)
         for mname in model_names:
             rand_date_boot_all[mname].append(dbo[mname])
-            rand_date_boot_m38[mname].append(dbm38[mname][:, 3])
+            rand_date_boot_m38[mname].append(dbm38[mname])
 
     maj_rd_lo, maj_rd_hi = np.percentile(np.mean(rand_maj_date_boot, axis=0), [2.5, 97.5])
     tr_maj_rd_lo, tr_maj_rd_hi = np.percentile(np.mean(rand_train_maj_date_boot, axis=0), [2.5, 97.5])
     rand_dates_avg = int(round(float(np.mean(rand_n_dates))))
+    rand_maj_mean = float(np.mean(rand_maj_pts))
+    rand_train_maj_mean = float(np.mean(rand_train_maj_pts))
     for mname in model_names:
-        db_avg = np.mean(rand_date_boot_all[mname], axis=0)
-        d_lo, d_hi = np.percentile(db_avg, 2.5, axis=0), np.percentile(db_avg, 97.5, axis=0)
-        pts = rand_pts[mname]
-        metrics_records.append({
-            "regime": "random_70_30",
-            "window": "all_67_families",
-            "model": mname,
-            "n_rows": len(y_te),
-            "n_present_fams": n_classes,
-            "n_unique_dates": rand_dates_avg,
-            "acc_mean": round(float(np.mean([p[0] for p in pts])), 4),
-            "acc_std": round(float(np.std([p[0] for p in pts], ddof=1)), 4),
-            "acc_date_ci_lo": round(float(d_lo[0]), 4),
-            "acc_date_ci_hi": round(float(d_hi[0]), 4),
-            "kappa_mean": round(float(np.mean([p[1] for p in pts])), 4),
-            "kappa_std": round(float(np.std([p[1] for p in pts], ddof=1)), 4),
-            "kappa_date_ci_lo": round(float(d_lo[1]), 4),
-            "kappa_date_ci_hi": round(float(d_hi[1]), 4),
-            "wf1_mean": round(float(np.mean([p[2] for p in pts])), 4),
-            "wf1_std": round(float(np.std([p[2] for p in pts], ddof=1)), 4),
-            "wf1_date_ci_lo": round(float(d_lo[2]), 4),
-            "wf1_date_ci_hi": round(float(d_hi[2]), 4),
-            "mf1_present_mean": round(float(np.mean([p[3] for p in pts])), 4),
-            "mf1_present_std": round(float(np.std([p[3] for p in pts], ddof=1)), 4),
-            "mf1_present_date_ci_lo": round(float(d_lo[3]), 4),
-            "mf1_present_date_ci_hi": round(float(d_hi[3]), 4),
-            "test_maj_acc": round(float(np.mean(rand_maj_pts)), 4),
-            "test_maj_date_ci_lo": round(float(maj_rd_lo), 4),
-            "test_maj_date_ci_hi": round(float(maj_rd_hi), 4),
-            "train_maj_acc": round(float(np.mean(rand_train_maj_pts)), 4),
-            "train_maj_date_ci_lo": round(float(tr_maj_rd_lo), 4),
-            "train_maj_date_ci_hi": round(float(tr_maj_rd_hi), 4),
-        })
-        # Also record matched-38 macro-F1 row
-        dbm_avg = np.mean(rand_date_boot_m38[mname], axis=0)
-        md_lo, md_hi = np.percentile(dbm_avg, [2.5, 97.5])
-        metrics_records.append({
-            "regime": "random_70_30",
-            "window": "matched_2017_2020_38_fams",
-            "model": mname,
-            "n_rows": len(y_te),
-            "n_present_fams": int(len(matched38_labels)),
-            "n_unique_dates": rand_dates_avg,
-            "acc_mean": np.nan, "acc_std": np.nan, "acc_date_ci_lo": np.nan, "acc_date_ci_hi": np.nan,
-            "kappa_mean": np.nan, "kappa_std": np.nan, "kappa_date_ci_lo": np.nan, "kappa_date_ci_hi": np.nan,
-            "wf1_mean": np.nan, "wf1_std": np.nan, "wf1_date_ci_lo": np.nan, "wf1_date_ci_hi": np.nan,
-            "mf1_present_mean": round(float(np.mean(rand_matched_pts[mname])), 4),
-            "mf1_present_std": round(float(np.std(rand_matched_pts[mname], ddof=1)), 4),
-            "mf1_present_date_ci_lo": round(float(md_lo), 4),
-            "mf1_present_date_ci_hi": round(float(md_hi), 4),
-            "test_maj_acc": np.nan, "test_maj_date_ci_lo": np.nan, "test_maj_date_ci_hi": np.nan,
-            "train_maj_acc": np.nan, "train_maj_date_ci_lo": np.nan, "train_maj_date_ci_hi": np.nan,
-        })
+        metrics_records.append(
+            _make_metrics_record(
+                regime="random_70_30",
+                window="all_67_families",
+                model=mname,
+                n_rows=len(y_te),
+                n_present_fams=n_classes,
+                n_unique_dates=rand_dates_avg,
+                agg=aggregate_seed_and_boot_metrics(rand_pts[mname], rand_date_boot_all[mname], round_digits=4),
+                test_maj_acc=rand_maj_mean,
+                test_maj_ci=(maj_rd_lo, maj_rd_hi),
+                train_maj_acc=rand_train_maj_mean,
+                train_maj_ci=(tr_maj_rd_lo, tr_maj_rd_hi),
+            )
+        )
+        # Also record matched-38 macro-F1 row (NaN-padded for accuracy/kappa/wf1/majority cols)
+        agg_m38 = aggregate_seed_and_boot_metrics(
+            [(np.nan, np.nan, np.nan, v) for v in rand_matched_pts[mname]],
+            rand_date_boot_m38[mname],
+            round_digits=4,
+        )
+        for prefix in ("acc", "kappa", "wf1"):
+            for suffix in ("mean", "std", "date_ci_lo", "date_ci_hi"):
+                agg_m38[f"{prefix}_{suffix}"] = np.nan
+        metrics_records.append(
+            _make_metrics_record(
+                regime="random_70_30",
+                window="matched_2017_2020_38_fams",
+                model=mname,
+                n_rows=len(y_te),
+                n_present_fams=int(len(matched38_labels)),
+                n_unique_dates=rand_dates_avg,
+                agg=agg_m38,
+                test_maj_acc=np.nan,
+                test_maj_ci=(np.nan, np.nan),
+                train_maj_acc=np.nan,
+                train_maj_ci=(np.nan, np.nan),
+            )
+        )
 
-    decomp_records.append({
-        "regime": "random_70_30",
-        "window": "all_67_families",
-        "n_test": int(et18_decomp_rand[0]["n_test"]),
-        "s_pct": round(float(np.mean([d["s_pct"] for d in et18_decomp_rand])), 4),
-        "a_s_pct": round(float(np.mean([d["a_s_pct"] for d in et18_decomp_rand])), 4),
-        "a_u_pct": round(float(np.mean([d["a_u_pct"] for d in et18_decomp_rand])), 4),
-        "acc_pct": round(float(np.mean([d["acc_pct"] for d in et18_decomp_rand])), 4),
-        "term_au_pct": round(float(np.mean([d["term_au_pct"] for d in et18_decomp_rand])), 4),
-        "term_seen_lift_pct": round(float(np.mean([d["term_seen_lift_pct"] for d in et18_decomp_rand])), 4),
-    })
-    log_lines.append(f"[3] Random 70/30 (10 seeds x 5 models + date-cluster bootstrap): {time.perf_counter() - t_step:.2f}s")
+    decomp_records.append(_make_decomp_record("random_70_30", "all_67_families", et18_decomp_rand))
+    _log_step("[3] Random 70/30 (10 seeds x 5 models + date-cluster bootstrap)", time.perf_counter() - t_step)
     log_lines.append("  Train accuracies (%, mean +/- std): " + " | ".join(
         f"{m}={np.mean(rand_train_accs[m]):.2f}+/-{np.std(rand_train_accs[m], ddof=1):.2f}" for m in model_names
     ))
@@ -665,7 +744,7 @@ def main() -> None:
         dr35_n_rows.append(int(mask35.sum()))
         dr35_n_dates.append(int(df_dedup["_h_str"].iloc[te_idx35].nunique()))
 
-        rfecv = fit_rfecv_only(X_tr, y_tr, seed)
+        rfecv = fit_rfecv_only(X_tr, y_tr, seed, use_cache=use_cache, deterministic=deterministic)
         sel = rfecv.support_
         X_tr_sel, X_te_sel = X_tr[:, sel], X_te[:, sel]
 
@@ -710,68 +789,42 @@ def main() -> None:
     dr35_rows_avg = int(round(float(np.mean(dr35_n_rows))))
     dr35_dates_avg = int(round(float(np.mean(dr35_n_dates))))
 
+    dr_maj_mean = float(np.mean(dr_maj_pts))
+    dr_train_maj_mean = float(np.mean(dr_train_maj_pts))
+    dr35_maj_mean = float(np.mean(dr35_maj_pts))
+    dr35_train_maj_mean = float(np.mean(dr35_train_maj_pts))
     for mname in model_names:
-        for wlbl, pts_src, db_src, nr_val, nf_val, nd_val, tmj_pts, tmj_d, trj_pts, trj_d in [
+        for wlbl, pts_src, db_src, nr_val, nf_val, nd_val, tmj_val, tmj_d, trj_val, trj_d in [
             ("all_66_families", dr_pts[mname], dr_date_boot[mname], len(y_te), n_classes_dedup, dr_dates_avg,
-             dr_maj_pts, (maj_drd_lo, maj_drd_hi), dr_train_maj_pts, (tr_maj_drd_lo, tr_maj_drd_hi)),
+             dr_maj_mean, (maj_drd_lo, maj_drd_hi), dr_train_maj_mean, (tr_maj_drd_lo, tr_maj_drd_hi)),
             ("matched_dedup_35_fams", dr35_pts[mname], dr35_date_boot[mname], dr35_rows_avg, int(len(dedup_temp_35_labels)), dr35_dates_avg,
-             dr35_maj_pts, (maj_dr35d_lo, maj_dr35d_hi), dr35_train_maj_pts, (tr_maj_dr35d_lo, tr_maj_dr35d_hi)),
+             dr35_maj_mean, (maj_dr35d_lo, maj_dr35d_hi), dr35_train_maj_mean, (tr_maj_dr35d_lo, tr_maj_dr35d_hi)),
         ]:
-            db_avg = np.mean(db_src, axis=0)
-            d_lo, d_hi = np.percentile(db_avg, 2.5, axis=0), np.percentile(db_avg, 97.5, axis=0)
-            metrics_records.append({
-                "regime": "dedup_random_70_30",
-                "window": wlbl,
-                "model": mname,
-                "n_rows": nr_val,
-                "n_present_fams": nf_val,
-                "n_unique_dates": nd_val,
-                "acc_mean": round(float(np.mean([p[0] for p in pts_src])), 4),
-                "acc_std": round(float(np.std([p[0] for p in pts_src], ddof=1)), 4),
-                "acc_date_ci_lo": round(float(d_lo[0]), 4),
-                "acc_date_ci_hi": round(float(d_hi[0]), 4),
-                "kappa_mean": round(float(np.mean([p[1] for p in pts_src])), 4),
-                "kappa_std": round(float(np.std([p[1] for p in pts_src], ddof=1)), 4),
-                "kappa_date_ci_lo": round(float(d_lo[1]), 4),
-                "kappa_date_ci_hi": round(float(d_hi[1]), 4),
-                "wf1_mean": round(float(np.mean([p[2] for p in pts_src])), 4),
-                "wf1_std": round(float(np.std([p[2] for p in pts_src], ddof=1)), 4),
-                "wf1_date_ci_lo": round(float(d_lo[2]), 4),
-                "wf1_date_ci_hi": round(float(d_hi[2]), 4),
-                "mf1_present_mean": round(float(np.mean([p[3] for p in pts_src])), 4),
-                "mf1_present_std": round(float(np.std([p[3] for p in pts_src], ddof=1)), 4),
-                "mf1_present_date_ci_lo": round(float(d_lo[3]), 4),
-                "mf1_present_date_ci_hi": round(float(d_hi[3]), 4),
-                "test_maj_acc": round(float(np.mean(tmj_pts)), 4),
-                "test_maj_date_ci_lo": round(float(tmj_d[0]), 4),
-                "test_maj_date_ci_hi": round(float(tmj_d[1]), 4),
-                "train_maj_acc": round(float(np.mean(trj_pts)), 4),
-                "train_maj_date_ci_lo": round(float(trj_d[0]), 4),
-                "train_maj_date_ci_hi": round(float(trj_d[1]), 4),
-            })
+            metrics_records.append(
+                _make_metrics_record(
+                    regime="dedup_random_70_30",
+                    window=wlbl,
+                    model=mname,
+                    n_rows=nr_val,
+                    n_present_fams=nf_val,
+                    n_unique_dates=nd_val,
+                    agg=aggregate_seed_and_boot_metrics(pts_src, db_src, round_digits=4),
+                    test_maj_acc=tmj_val,
+                    test_maj_ci=tmj_d,
+                    train_maj_acc=trj_val,
+                    train_maj_ci=trj_d,
+                )
+            )
 
-    decomp_records.append({
-        "regime": "dedup_random_70_30",
-        "window": "all_66_families",
-        "n_test": int(et18_decomp_dedup_rand[0]["n_test"]),
-        "s_pct": round(float(np.mean([d["s_pct"] for d in et18_decomp_dedup_rand])), 4),
-        "a_s_pct": round(float(np.mean([d["a_s_pct"] for d in et18_decomp_dedup_rand])), 4),
-        "a_u_pct": round(float(np.mean([d["a_u_pct"] for d in et18_decomp_dedup_rand])), 4),
-        "acc_pct": round(float(np.mean([d["acc_pct"] for d in et18_decomp_dedup_rand])), 4),
-        "term_au_pct": round(float(np.mean([d["term_au_pct"] for d in et18_decomp_dedup_rand])), 4),
-        "term_seen_lift_pct": round(float(np.mean([d["term_seen_lift_pct"] for d in et18_decomp_dedup_rand])), 4),
-    })
-    decomp_records.append({
-        "regime": "dedup_random_70_30",
-        "window": "matched_dedup_35_fams",
-        "n_test": int(round(float(np.mean(dr35_n_rows)))),
-        "s_pct": round(float(np.mean([d["s_pct"] for d in et18_decomp_dedup_rand35])), 4),
-        "a_s_pct": round(float(np.mean([d["a_s_pct"] for d in et18_decomp_dedup_rand35])), 4),
-        "a_u_pct": round(float(np.mean([d["a_u_pct"] for d in et18_decomp_dedup_rand35])), 4),
-        "acc_pct": round(float(np.mean([d["acc_pct"] for d in et18_decomp_dedup_rand35])), 4),
-        "term_au_pct": round(float(np.mean([d["term_au_pct"] for d in et18_decomp_dedup_rand35])), 4),
-        "term_seen_lift_pct": round(float(np.mean([d["term_seen_lift_pct"] for d in et18_decomp_dedup_rand35])), 4),
-    })
+    decomp_records.append(_make_decomp_record("dedup_random_70_30", "all_66_families", et18_decomp_dedup_rand))
+    decomp_records.append(
+        _make_decomp_record(
+            "dedup_random_70_30",
+            "matched_dedup_35_fams",
+            et18_decomp_dedup_rand35,
+            n_test_override=int(round(float(np.mean(dr35_n_rows)))),
+        )
+    )
 
     # Also run Dedup Temporal ET18 (10 seeds) with full metrics + date-clustered CIs
     X_tr_dd = tr_dd[feature_cols].to_numpy(dtype=np.float32)
@@ -782,7 +835,7 @@ def main() -> None:
     dd_preds_t: list[np.ndarray] = []
     et18_decomp_dedup_temp: list[dict[str, float]] = []
     for seed in SEEDS:
-        rfecv = fit_rfecv_only(X_tr_dd, y_tr_dd, seed)
+        rfecv = fit_rfecv_only(X_tr_dd, y_tr_dd, seed, use_cache=use_cache, deterministic=deterministic)
         sel = rfecv.support_
         et = ExtraTreesClassifier(n_estimators=18, random_state=seed, n_jobs=-1)
         et.fit(X_tr_dd[:, sel], y_tr_dd)
@@ -792,56 +845,31 @@ def main() -> None:
 
     dd_date_bw, dd_n_dates = build_date_cluster_boot_weights(te_dd["_h_str"].to_numpy(), BOOT_SEED + 666)
     dd_pts = [point_metrics(y_te_dd, yp, n_classes_dedup, dedup_temp_35_labels) for yp in dd_preds_t]
-    dd_db_sum = np.zeros((N_BOOT, 4), dtype=float)
-    for s_i in range(len(SEEDS)):
-        db, _, _ = bootstrap_from_weights(y_te_dd, {"ET18": dd_preds_t[s_i]}, n_classes_dedup, dedup_temp_35_labels, dd_date_bw, train_maj_cls_dd_t)
-        dd_db_sum += db["ET18"]
-    _, dd_maj_db, dd_tr_maj_db = bootstrap_from_weights(y_te_dd, {"ET18": dd_preds_t[0]}, n_classes_dedup, dedup_temp_35_labels, dd_date_bw, train_maj_cls_dd_t)
-    dd_d_lo, dd_d_hi = np.percentile(dd_db_sum / len(SEEDS), 2.5, axis=0), np.percentile(dd_db_sum / len(SEEDS), 97.5, axis=0)
+    dd_preds_dict = {f"ET18__s{s_i}": dd_preds_t[s_i] for s_i in range(len(SEEDS))}
+    dd_dbo, dd_maj_db, dd_tr_maj_db = bootstrap_from_weights(
+        y_te_dd, dd_preds_dict, n_classes_dedup, dedup_temp_35_labels, dd_date_bw, train_maj_cls_dd_t
+    )
     dd_maj_d_lo, dd_maj_d_hi = np.percentile(dd_maj_db, [2.5, 97.5])
     dd_tr_maj_d_lo, dd_tr_maj_d_hi = np.percentile(dd_tr_maj_db, [2.5, 97.5])
-    metrics_records.append({
-        "regime": "dedup_temporal_le2016",
-        "window": "POOLED_2017_2020",
-        "model": "ET18",
-        "n_rows": len(y_te_dd),
-        "n_present_fams": int(len(dedup_temp_35_labels)),
-        "n_unique_dates": dd_n_dates,
-        "acc_mean": round(float(np.mean([p[0] for p in dd_pts])), 4),
-        "acc_std": round(float(np.std([p[0] for p in dd_pts], ddof=1)), 4),
-        "acc_date_ci_lo": round(float(dd_d_lo[0]), 4),
-        "acc_date_ci_hi": round(float(dd_d_hi[0]), 4),
-        "kappa_mean": round(float(np.mean([p[1] for p in dd_pts])), 4),
-        "kappa_std": round(float(np.std([p[1] for p in dd_pts], ddof=1)), 4),
-        "kappa_date_ci_lo": round(float(dd_d_lo[1]), 4),
-        "kappa_date_ci_hi": round(float(dd_d_hi[1]), 4),
-        "wf1_mean": round(float(np.mean([p[2] for p in dd_pts])), 4),
-        "wf1_std": round(float(np.std([p[2] for p in dd_pts], ddof=1)), 4),
-        "wf1_date_ci_lo": round(float(dd_d_lo[2]), 4),
-        "wf1_date_ci_hi": round(float(dd_d_hi[2]), 4),
-        "mf1_present_mean": round(float(np.mean([p[3] for p in dd_pts])), 4),
-        "mf1_present_std": round(float(np.std([p[3] for p in dd_pts], ddof=1)), 4),
-        "mf1_present_date_ci_lo": round(float(dd_d_lo[3]), 4),
-        "mf1_present_date_ci_hi": round(float(dd_d_hi[3]), 4),
-        "test_maj_acc": round(float(dd_pts[0][4]), 4),
-        "test_maj_date_ci_lo": round(float(dd_maj_d_lo), 4),
-        "test_maj_date_ci_hi": round(float(dd_maj_d_hi), 4),
-        "train_maj_acc": round(100.0 * float((y_te_dd == train_maj_cls_dd_t).mean()), 4),
-        "train_maj_date_ci_lo": round(float(dd_tr_maj_d_lo), 4),
-        "train_maj_date_ci_hi": round(float(dd_tr_maj_d_hi), 4),
-    })
-    decomp_records.append({
-        "regime": "dedup_temporal_le2016",
-        "window": "POOLED_2017_2020",
-        "n_test": int(et18_decomp_dedup_temp[0]["n_test"]),
-        "s_pct": round(float(np.mean([d["s_pct"] for d in et18_decomp_dedup_temp])), 4),
-        "a_s_pct": round(float(np.mean([d["a_s_pct"] for d in et18_decomp_dedup_temp])), 4),
-        "a_u_pct": round(float(np.mean([d["a_u_pct"] for d in et18_decomp_dedup_temp])), 4),
-        "acc_pct": round(float(np.mean([d["acc_pct"] for d in et18_decomp_dedup_temp])), 4),
-        "term_au_pct": round(float(np.mean([d["term_au_pct"] for d in et18_decomp_dedup_temp])), 4),
-        "term_seen_lift_pct": round(float(np.mean([d["term_seen_lift_pct"] for d in et18_decomp_dedup_temp])), 4),
-    })
-    log_lines.append(f"[4] Dedup Random (all 66 + matched 35) + Dedup Temporal ET18: {time.perf_counter() - t_step:.2f}s")
+    metrics_records.append(
+        _make_metrics_record(
+            regime="dedup_temporal_le2016",
+            window="POOLED_2017_2020",
+            model="ET18",
+            n_rows=len(y_te_dd),
+            n_present_fams=int(len(dedup_temp_35_labels)),
+            n_unique_dates=dd_n_dates,
+            agg=aggregate_seed_and_boot_metrics(
+                dd_pts, [dd_dbo[f"ET18__s{s_i}"] for s_i in range(len(SEEDS))], round_digits=4
+            ),
+            test_maj_acc=float(dd_pts[0][4]),
+            test_maj_ci=(dd_maj_d_lo, dd_maj_d_hi),
+            train_maj_acc=100.0 * float((y_te_dd == train_maj_cls_dd_t).mean()),
+            train_maj_ci=(dd_tr_maj_d_lo, dd_tr_maj_d_hi),
+        )
+    )
+    decomp_records.append(_make_decomp_record("dedup_temporal_le2016", "POOLED_2017_2020", et18_decomp_dedup_temp))
+    _log_step("[4] Dedup Random (all 66 + matched 35) + Dedup Temporal ET18", time.perf_counter() - t_step)
     log_lines.append("  Train accuracies (%, mean +/- std): " + " | ".join(
         f"{m}={np.mean(dr_train_accs[m]):.2f}+/-{np.std(dr_train_accs[m], ddof=1):.2f}" for m in model_names
     ))
@@ -927,8 +955,9 @@ def main() -> None:
     # 6. PNG Figures
     t_fig = time.perf_counter()
     make_figures(metrics_df, decomp_df, curves_all)
-    log_lines.append(f"[5] CSV export & PNG figures: {time.perf_counter() - t_fig:.2f}s")
-    log_lines.append(f"Total elapsed: {time.perf_counter() - t_total:.2f}s")
+    _log_step("[5] CSV export & PNG figures", time.perf_counter() - t_fig)
+    if not no_timing_diff:
+        log_lines.append(f"Total elapsed: {time.perf_counter() - t_total:.2f}s")
 
     (DIAG_DIR / "run_log.txt").write_text("\n".join(log_lines) + "\n", encoding="utf-8")
     print(f"benchmark.py completed in {time.perf_counter() - t_total:.1f}s")
@@ -1160,6 +1189,76 @@ def make_figures(metrics_df: pd.DataFrame, decomp_df: pd.DataFrame, curves_df: p
     fig.tight_layout()
     fig.savefig(FIGURES_DIR / "rfecv_curves_seed42.png", dpi=300)
     plt.close(fig)
+
+
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Run the KronoDroid static malware family benchmark.")
+    parser.add_argument(
+        "--mode",
+        choices=["baseline", "extended", "all"],
+        default="baseline",
+        help="Benchmark suite to run (default: baseline).",
+    )
+    cache_group = parser.add_mutually_exclusive_group()
+    cache_group.add_argument(
+        "--cache-rfecv",
+        dest="cache_rfecv",
+        action="store_true",
+        default=None,
+        help="Enable RFECV disk caching under results/cache/ (default).",
+    )
+    cache_group.add_argument(
+        "--no-cache-rfecv",
+        dest="cache_rfecv",
+        action="store_false",
+        help="Disable RFECV disk caching.",
+    )
+    parser.add_argument(
+        "--deterministic-rfecv",
+        action="store_true",
+        default=False,
+        help="Set n_jobs=1 on RFECV estimators for bit-exact RFECV curves.",
+    )
+    parser.add_argument(
+        "--no-timing-diff",
+        action="store_true",
+        default=False,
+        help="Omit wall-clock durations from run_log.txt.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    args = parse_args(argv)
+    if args.cache_rfecv is True:
+        os.environ["FAMDRIFT_CACHE_RFECV"] = "1"
+    elif args.cache_rfecv is False:
+        os.environ["FAMDRIFT_CACHE_RFECV"] = "0"
+    if args.deterministic_rfecv:
+        os.environ["FAMDRIFT_DETERMINISTIC_RFECV"] = "1"
+
+    resolved_cache = (
+        os.environ.get("FAMDRIFT_CACHE_RFECV", "1") != "0"
+        if args.cache_rfecv is None
+        else bool(args.cache_rfecv)
+    )
+    resolved_det = True if args.deterministic_rfecv else None
+
+    if args.mode in ("baseline", "all"):
+        run_baseline(
+            use_cache=resolved_cache,
+            deterministic=resolved_det,
+            no_timing_diff=bool(args.no_timing_diff),
+        )
+    if args.mode in ("extended", "all"):
+        try:
+            from extended_models import run_extended_benchmark
+        except ImportError:  # pragma: no cover
+            from src.extended_models import run_extended_benchmark
+        det_bool = bool(args.deterministic_rfecv) or (
+            os.environ.get("FAMDRIFT_DETERMINISTIC_RFECV", "0") == "1"
+        )
+        run_extended_benchmark(use_cache=resolved_cache, deterministic=det_bool)
 
 
 if __name__ == "__main__":

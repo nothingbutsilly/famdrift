@@ -4,7 +4,10 @@ Writes the dataset filtering manifest and retained family list when executed dir
     python src/data_prep.py
 """
 
+from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path
+import argparse
 import time
 import zipfile
 import numpy as np
@@ -35,6 +38,14 @@ NUMERIC_MAPPED_COLS = [
 
 GENERIC_FAMILIES = {"Malap", "Agent", "FakeApp", "FakeInst"}
 
+ENGINEERED_RATIO_COLS = [
+    "perm_per_activity",
+    "custom_perm_ratio",
+    "intents_per_component",
+    "service_activity_ratio",
+    "receiver_intent_ratio",
+]
+
 
 def load_real_malware() -> pd.DataFrame:
     """Load the raw KronoDroid real-device malware CSV from its zip archive."""
@@ -61,6 +72,21 @@ def get_feature_columns(df: pd.DataFrame) -> list[str]:
     return feature_cols
 
 
+def parse_clean_dates(df: pd.DataFrame, drop_feb29: bool = True) -> pd.DataFrame:
+    """Parse HighestModDate, filter to valid 2008-2020 dates (optionally dropping 2/29/2008), and add date helper columns."""
+    raw_h = df["HighestModDate"].astype(str).str.strip()
+    parsed_h = pd.to_datetime(raw_h, format="%m/%d/%Y", errors="coerce")
+    valid = parsed_h.notna() & (parsed_h.dt.year >= 2008) & (parsed_h.dt.year <= 2020)
+    if drop_feb29:
+        valid = valid & (raw_h != "2/29/2008")
+    out = df[valid].copy()
+    out["_h_date"] = parsed_h[valid]
+    out["_h_year"] = parsed_h[valid].dt.year.astype(int)
+    out["_h_str"] = raw_h[valid]
+    out["_h_window"] = np.where(out["_h_year"].isin([2019, 2020]), "2019-2020", out["_h_year"].astype(str))
+    return out
+
+
 def load_clean_base(drop_feb29: bool = True) -> tuple[pd.DataFrame, list[str]]:
     """Load raw CSV and apply baseline validity filters (non-null labels/manifest, 2008-2020 dates)."""
     df = load_real_malware()
@@ -68,16 +94,7 @@ def load_clean_base(drop_feb29: bool = True) -> tuple[pd.DataFrame, list[str]]:
 
     df = df[df["MalFamily"].notna()].copy()
     df = df[df[MANIFEST_NULL_CHECK_COLS].notna().all(axis=1)].copy()
-    raw_h = df["HighestModDate"].astype(str).str.strip()
-    parsed_h = pd.to_datetime(raw_h, format="%m/%d/%Y", errors="coerce")
-    valid = parsed_h.notna() & (parsed_h.dt.year >= 2008) & (parsed_h.dt.year <= 2020)
-    df = df[valid].copy()
-    df["_h_date"] = parsed_h[valid]
-    df["_h_year"] = parsed_h[valid].dt.year.astype(int)
-    df["_h_str"] = raw_h[valid]
-    if drop_feb29:
-        df = df[df["_h_str"] != "2/29/2008"].copy()
-    df["_h_window"] = np.where(df["_h_year"].isin([2019, 2020]), "2019-2020", df["_h_year"].astype(str))
+    df = parse_clean_dates(df, drop_feb29=drop_feb29)
     return df, feature_cols
 
 
@@ -92,6 +109,96 @@ def apply_cutoff_filter(df_base: pd.DataFrame, cutoff_year: int) -> tuple[pd.Dat
 def row_bytes_keys(arr: np.ndarray) -> list[bytes]:
     """Serialize float32 feature rows to exact byte keys for duplicate detection."""
     return [row.tobytes() for row in np.ascontiguousarray(arr)]
+
+
+def add_engineered_features(
+    df: pd.DataFrame,
+    base_feature_cols: list[str],
+    include_log1p: bool = False,
+) -> tuple[pd.DataFrame, list[str]]:
+    """Derive row-wise manifest ratio features and optional log1p numeric transforms without mutating df."""
+    out = df.copy()
+    activities = out["Activities"].to_numpy(dtype=np.float64)
+    nr_services = out["NrServices"].to_numpy(dtype=np.float64)
+    nr_receivers = out["NrIntReceivers"].to_numpy(dtype=np.float64)
+    total_intents = out["TotalIntentFilters"].to_numpy(dtype=np.float64)
+    total_perm = out["total_perm"].to_numpy(dtype=np.float64)
+    nr_custom = out["nr_custom"].to_numpy(dtype=np.float64)
+
+    new_cols: dict[str, np.ndarray] = {
+        "perm_per_activity": total_perm / np.maximum(1.0, activities),
+        "custom_perm_ratio": nr_custom / np.maximum(1.0, total_perm),
+        "intents_per_component": total_intents / np.maximum(1.0, activities + nr_services + nr_receivers),
+        "service_activity_ratio": nr_services / np.maximum(1.0, activities + nr_services),
+        "receiver_intent_ratio": nr_receivers / np.maximum(1.0, total_intents),
+    }
+    if include_log1p:
+        for col in NUMERIC_MAPPED_COLS:
+            vals = out[col].to_numpy(dtype=np.float64)
+            new_cols[f"log1p_{col}"] = np.log1p(np.maximum(0.0, vals))
+
+    for name, values in new_cols.items():
+        out[name] = values
+
+    return out, list(base_feature_cols) + list(new_cols.keys())
+
+
+def compute_inverse_duplicate_weights(
+    X_base: np.ndarray,
+    y: np.ndarray | Sequence[object] | None = None,
+    mode: str = "vec",
+    power: float = 1.0,
+) -> np.ndarray:
+    """Compute mean-1-normalized 1 / count**power sample weights from exact float32 row byte keys."""
+    if mode not in ("vec", "vec_label"):
+        raise ValueError(f"Unsupported mode {mode!r}; expected 'vec' or 'vec_label'.")
+    if power < 0:
+        raise ValueError(f"power must be >= 0, got {power}")
+
+    X_arr = np.asarray(X_base, dtype=np.float32)
+    if X_arr.ndim != 2:
+        raise ValueError(f"X_base must be 2D, got shape {X_arr.shape}")
+    n_rows = X_arr.shape[0]
+    if n_rows == 0:
+        return np.empty(0, dtype=np.float64)
+
+    keys = row_bytes_keys(X_arr)
+    if mode == "vec":
+        counts_map = Counter(keys)
+        counts = np.array([counts_map[k] for k in keys], dtype=np.float64)
+    else:
+        if y is None:
+            raise ValueError("y must be provided when mode='vec_label'.")
+        y_arr = np.asarray(y)
+        if y_arr.shape[0] != n_rows:
+            raise ValueError(f"y length ({y_arr.shape[0]}) does not match X_base rows ({n_rows}).")
+        pair_keys = [(k, y_i.item() if isinstance(y_i, np.generic) else y_i) for k, y_i in zip(keys, y_arr)]
+        counts_map = Counter(pair_keys)
+        counts = np.array([counts_map[pk] for pk in pair_keys], dtype=np.float64)
+
+    raw = 1.0 / (counts ** float(power))
+    return raw / raw.mean()
+
+
+def compute_temporal_recency_weights(
+    years: np.ndarray | pd.Series | Sequence[int | float],
+    cutoff_year: int = 2016,
+    half_life: float = 2.0,
+    min_weight: float = 0.10,
+) -> np.ndarray:
+    """Compute mean-1-normalized floored exponential temporal decay weights toward cutoff_year."""
+    if half_life <= 0:
+        raise ValueError(f"half_life must be > 0, got {half_life}")
+    if min_weight < 0:
+        raise ValueError(f"min_weight must be >= 0, got {min_weight}")
+
+    yr_arr = np.asarray(years, dtype=np.float64)
+    if yr_arr.size == 0:
+        return np.empty(0, dtype=np.float64)
+
+    age = np.maximum(0.0, float(cutoff_year) - yr_arr)
+    raw = np.maximum(float(min_weight), np.exp(-np.log(2.0) * age / float(half_life)))
+    return raw / raw.mean()
 
 
 def make_dedup_dataset(df: pd.DataFrame, feature_cols: list[str], cutoff_year: int) -> tuple[pd.DataFrame, list[str], list[str]]:
@@ -186,12 +293,7 @@ def filter_dataset(df: pd.DataFrame) -> tuple[pd.DataFrame, str, list[str], pd.S
     df2 = df1[df1[MANIFEST_NULL_CHECK_COLS].notna().all(axis=1)].copy()
     lines.append(f"2. After dropping manifest-null rows:          {len(df2)} (dropped {len(df1) - len(df2)})")
 
-    raw_h = df2["HighestModDate"].astype(str).str.strip()
-    parsed_h = pd.to_datetime(raw_h, format="%m/%d/%Y", errors="coerce")
-    valid_date_mask = parsed_h.notna() & (parsed_h.dt.year >= 2008) & (parsed_h.dt.year <= 2020)
-    df3 = df2[valid_date_mask].copy()
-    df3["_h_year"] = parsed_h[valid_date_mask].dt.year.astype(int)
-    df3["_h_str"] = raw_h[valid_date_mask]
+    df3 = parse_clean_dates(df2, drop_feb29=False)
     lines.append(f"3. After dropping invalid/1980/future dates:   {len(df3)} (dropped {len(df2) - len(df3)})")
 
     df4 = df3[df3["_h_str"] != "2/29/2008"].copy()
@@ -241,25 +343,41 @@ def run_timing_probe(df_filtered: pd.DataFrame, feature_cols: list[str]) -> str:
     return "\n".join(lines)
 
 
-def main() -> None:
-    DIAG_DIR.mkdir(parents=True, exist_ok=True)
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Prepare KronoDroid data and inspect filtering cascade.")
+    parser.add_argument(
+        "--no-timing-diff",
+        action="store_true",
+        help="Skip run_timing_probe so filtering_manifest.txt contains no wall-clock timing diffs.",
+    )
+    parser.add_argument(
+        "--skip-manifest-write",
+        action="store_true",
+        help="Print manifest summary without overwriting diagnostics files.",
+    )
+    args = parser.parse_args(argv)
+
     df = load_real_malware()
     feature_cols = get_feature_columns(df)
 
     cluster_txt = inspect_date_clusters(df, feature_cols)
     df_filtered, cascade_txt, kept_families, vc_train = filter_dataset(df)
-    probe_txt = run_timing_probe(df_filtered, feature_cols)
-
     env_txt = format_env_summary(len(feature_cols))
 
-    manifest_txt = "\n\n".join([env_txt, cluster_txt, cascade_txt, probe_txt])
-    (DIAG_DIR / "filtering_manifest.txt").write_text(manifest_txt + "\n", encoding="utf-8")
+    manifest_sections = [env_txt, cluster_txt, cascade_txt]
+    if not args.no_timing_diff:
+        manifest_sections.append(run_timing_probe(df_filtered, feature_cols))
+    manifest_txt = "\n\n".join(manifest_sections)
 
-    vc_total = df_filtered["MalFamily"].value_counts()
-    fam_lines = ["family,train_le_2016_count,total_2008_2020_count,is_generic_bucket"]
-    for fam in kept_families:
-        fam_lines.append(f"{fam},{int(vc_train[fam])},{int(vc_total[fam])},{fam in GENERIC_FAMILIES}")
-    (DIAG_DIR / "retained_families.txt").write_text("\n".join(fam_lines) + "\n", encoding="utf-8")
+    if not args.skip_manifest_write:
+        DIAG_DIR.mkdir(parents=True, exist_ok=True)
+        (DIAG_DIR / "filtering_manifest.txt").write_text(manifest_txt + "\n", encoding="utf-8")
+
+        vc_total = df_filtered["MalFamily"].value_counts()
+        fam_lines = ["family,train_le_2016_count,total_2008_2020_count,is_generic_bucket"]
+        for fam in kept_families:
+            fam_lines.append(f"{fam},{int(vc_train[fam])},{int(vc_total[fam])},{fam in GENERIC_FAMILIES}")
+        (DIAG_DIR / "retained_families.txt").write_text("\n".join(fam_lines) + "\n", encoding="utf-8")
 
     print(manifest_txt)
 
