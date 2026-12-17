@@ -2,8 +2,8 @@ cff-version: 1.2.0
 message: "If you use this software or empirical benchmark, please cite it using these metadata."
 type: software
 title: FAMDrift
-version: 1.1.4
-date-released: "2026-12-15"
+version: 1.2.0
+date-released: "2026-12-17"
 license: MIT
 url: "https://github.com/shrihxn/famdrift"
 repository-code: "https://github.com/shrihxn/famdrift"
