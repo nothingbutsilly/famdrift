@@ -420,11 +420,11 @@ def fig6_extended_model_comparison(ext_ms: pd.DataFrame, out_dir: Path = RESULTS
                 acc_right_edge[idx] = max(acc_right_edge[idx], val)
 
     for yi, v, xr in zip(y, acc_vals, acc_right_edge):
-        ax0.text(xr + 1.0, yi, f"{v:.1f}%", va="center", ha="left", fontsize=8.4, fontweight="bold")
+        ax0.text(xr + 2.2, yi, f"{v:.1f}%", va="center", ha="left", fontsize=8.4, fontweight="bold")
 
     ax0.set_yticks(y)
     ax0.set_yticklabels([_short_label(m) for m in models], fontsize=8.9)
-    ax0.set_xlim(0, max(105.0, float(np.nanmax(acc_right_edge)) + 12.0))
+    ax0.set_xlim(0, max(105.0, float(np.nanmax(acc_right_edge)) + 14.0))
     ax0.set_xlabel("Accuracy (%)")
     ax0.set_title("Pooled Accuracy (95% Date CI)")
     ax0.spines["top"].set_visible(False)
@@ -499,7 +499,15 @@ def fig7_extended_calibration_rejection_aut(ext_ra: pd.DataFrame, out_dir: Path 
         cal_plot = cal_plot.dropna(subset=[metric_col])
         grp_col = cal_lbl_col
         if "model" in cal_plot.columns and grp_col != "model" and cal_plot["model"].nunique() > 1:
-            cal_plot["_label"] = cal_plot["model"].astype(str) + "\n" + cal_plot[grp_col].astype(str)
+            short_m = cal_plot["model"].astype(str).str.replace("ET500_all172", "ET500", regex=False)
+            short_c = (
+                cal_plot[grp_col]
+                .astype(str)
+                .str.replace("TemperatureScaling_2016", "TS16", regex=False)
+                .str.replace("OOF_Sigmoid_CV3", "OOF_Sig", regex=False)
+                .str.replace("Uncalibrated", "Uncal", regex=False)
+            )
+            cal_plot["_label"] = short_m + "\n" + short_c
             grp_col = "_label"
         cal_agg = cal_plot.groupby(grp_col, sort=False)[metric_col].mean().reset_index()
         if len(cal_agg) > 6:
@@ -511,7 +519,7 @@ def fig7_extended_calibration_rejection_aut(ext_ra: pd.DataFrame, out_dir: Path 
         for xi, v in zip(x, vals):
             ax0.text(xi, v + max(0.01, 0.03 * float(np.nanmax(vals))), f"{v:.3f}", ha="center", va="bottom", fontsize=8.2, fontweight="bold")
         ax0.set_xticks(x)
-        ax0.set_xticklabels([_short_label(s, 18) for s in cal_agg[grp_col]], fontsize=8.0, rotation=15, ha="right")
+        ax0.set_xticklabels([str(s) for s in cal_agg[grp_col]], fontsize=7.6, rotation=28, ha="right")
         ax0.set_ylim(0, max(0.1, float(np.nanmax(vals)) * 1.24))
         ax0.set_ylabel("ECE (lower is better)" if metric_col == ece_col else "NLL (lower is better)")
         ax0.set_title("Probability Calibration")
@@ -570,7 +578,7 @@ def fig7_extended_calibration_rejection_aut(ext_ra: pd.DataFrame, out_dir: Path 
             ax1.set_ylim(0, 102)
             ax1.set_xlabel("Coverage (% Retained)")
             ax1.set_ylabel("Retained Accuracy (%)")
-            ax1.legend(loc="lower left", fontsize=7.6, frameon=True, facecolor="#FFFFFF", edgecolor="#CBD5E1")
+            ax1.legend(loc="upper right", fontsize=7.4, frameon=True, facecolor="#FFFFFF", edgecolor="#CBD5E1")
             ax1.set_title("Risk-Coverage Abstention")
         else:
             ax1.text(0.5, 0.5, "No rejection curve\npoints", ha="center", va="center", transform=ax1.transAxes, color=C_GRAY)
@@ -591,6 +599,8 @@ def fig7_extended_calibration_rejection_aut(ext_ra: pd.DataFrame, out_dir: Path 
     aut_val_col = _pick_col(aut_df, ("aut_acc", "aut_mean", "aut", "acc", "value")) if not aut_df.empty else None
     if not aut_df.empty and aut_val_col:
         aut_plot = aut_df.copy()
+        if "scope" in aut_plot.columns and (aut_plot["scope"] == "all").any():
+            aut_plot = aut_plot[aut_plot["scope"] == "all"].copy()
         aut_plot[aut_val_col] = pd.to_numeric(aut_plot[aut_val_col], errors="coerce")
         aut_plot = aut_plot.dropna(subset=[aut_val_col])
         if not aut_plot.empty:
@@ -620,11 +630,11 @@ def fig7_extended_calibration_rejection_aut(ext_ra: pd.DataFrame, out_dir: Path 
                 vals = [float(sub.get(c, np.nan)) for c in cats]
                 ax2.bar(x, vals, width=0.52, color=C_BLUE, edgecolor=C_DARK, linewidth=0.7)
             ax2.set_xticks(x)
-            ax2.set_xticklabels([_short_label(c, 15) for c in cats], fontsize=8.0, rotation=15, ha="right")
+            ax2.set_xticklabels([_short_label(c, 15) for c in cats], fontsize=7.8, rotation=24, ha="right")
             vmax = float(np.nanmax(aut_plot["_aut_pct"]))
             ax2.set_ylim(0, max(55.0, vmax * 1.25))
             ax2.set_ylabel("AUT Accuracy (%)")
-            ax2.set_title("Area Under Time (AUT)")
+            ax2.set_title("Area Under Time (AUT, All)")
         else:
             ax2.text(0.5, 0.5, "No valid AUT rows", ha="center", va="center", transform=ax2.transAxes, color=C_GRAY)
             ax2.set_title("Area Under Time (AUT)")
@@ -635,6 +645,7 @@ def fig7_extended_calibration_rejection_aut(ext_ra: pd.DataFrame, out_dir: Path 
     ax2.spines["right"].set_visible(False)
 
     fig.suptitle("Extended Benchmark: Probability Calibration, Risk-Coverage Rejection, and AUT", fontsize=11.5, fontweight="bold", y=1.02)
+    fig.tight_layout()
     save_fig(fig, "extended_calibration_rejection_aut.png", out_dir=out_dir)
 
 

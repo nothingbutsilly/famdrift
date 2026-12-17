@@ -48,7 +48,7 @@ git clone --depth 1 https://github.com/aleguma/kronodroid.git data/kronodroid
 | 8 | [`ablations_and_date_controls.py`](../src/ablations_and_date_controls.py) | `ET500` vs `ET18`, date-grouped ladder & `'6/15/18'` scenarios | **`2,952.7s` (~49 min)** | [`et18_vs_et500.csv`](../results/tables/et18_vs_et500.csv), [`dedup_decomposition_ladder.csv`](../results/tables/dedup_decomposition_ladder.csv), [`june15_2018_scenarios.csv`](../results/tables/june15_2018_scenarios.csv) |
 | 9 | [`make_figures.py`](../src/make_figures.py) | Summary baseline & extended figures (CSV-only) | **`< 5s`** | [Summary figures](figures/accuracy_across_splits.png) (and `results/figures/extended_*.png` when extended CSVs exist) |
 | **Total** | **Steps 1–9 (baseline suite)** | **All active computational + audit steps** | **`12,981s` (~3 h 36 min)** | Pre-optimization logged baseline runtime (`~77 min` for Step 3; `~3.6 h` full baseline); subsequent runs benefit from RFECV disk caching, vectorized bootstrap, and `O(nnz)` date-grouped partitioning |
-| Opt. | [`extended_models.py`](../src/extended_models.py) (or `benchmark.py --mode extended`) | Extended models, tuning, time-RFECV, weights, calibration, AURC, Top-k, AUT | *unlogged* | `extended_metrics_summary.csv`, `extended_rejection_aut.csv` (generated in `results/tables/`) |
+| Opt. | [`extended_models.py`](../src/extended_models.py) (or `benchmark.py --mode extended`) | Extended models, tuning, time-RFECV, weights, calibration, AURC, Top-k, AUT | **`4,195.7s` (~70 min, `--seeds 42`)** | [`extended_metrics_summary.csv`](../results/tables/extended_metrics_summary.csv), [`extended_rejection_aut.csv`](../results/tables/extended_rejection_aut.csv) |
 
 ## 3. CLI Flags & Reproducibility Options
 
