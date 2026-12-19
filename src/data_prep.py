@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 import sklearn
 from sklearn.ensemble import RandomForestClassifier
+from sklearn.feature_extraction.text import TfidfTransformer
 from sklearn.feature_selection import RFECV
 from sklearn.model_selection import StratifiedKFold, StratifiedShuffleSplit
 
@@ -199,6 +200,87 @@ def compute_temporal_recency_weights(
     age = np.maximum(0.0, float(cutoff_year) - yr_arr)
     raw = np.maximum(float(min_weight), np.exp(-np.log(2.0) * age / float(half_life)))
     return raw / raw.mean()
+
+
+def collapse_exact_xy(
+    X: np.ndarray,
+    y: np.ndarray,
+    weight_power: float = 1.0,
+    normalize_weights: bool = False,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Collapse identical (feature vector, label) rows using an exact raw-bytes 1D void key.
+
+    Uses raw uint8 bytes of float32 X and int64 y (no float32 precision loss on y) and .ravel()
+    to avoid NumPy 2.x (N, 1) broadcasting bugs. Returns (X_u, y_u, sample_weight) where
+    raw weight = count ** weight_power (mean-1 normalized when normalize_weights=True).
+    """
+    X_c = np.ascontiguousarray(X, dtype=np.float32)
+    if X_c.ndim != 2:
+        raise ValueError(f"X must be 2D, got shape {X_c.shape}")
+    y_c = np.ascontiguousarray(y, dtype=np.int64)
+    if y_c.ndim != 1:
+        raise ValueError(f"y must be 1D, got shape {y_c.shape}")
+    n = X_c.shape[0]
+    if y_c.shape[0] != n:
+        raise ValueError(f"y length ({y_c.shape[0]}) does not match X rows ({n}).")
+    if n == 0:
+        return X_c.copy(), y_c.copy(), np.empty(0, dtype=np.float64)
+
+    x_bytes = X_c.view(np.uint8).reshape(n, -1)
+    y_bytes = y_c.view(np.uint8).reshape(n, 8)
+    keys_raw = np.concatenate([x_bytes, y_bytes], axis=1)
+    dt = np.dtype((np.void, keys_raw.shape[1]))
+    _, u_idx, u_cnt = np.unique(keys_raw.view(dt).ravel(), return_index=True, return_counts=True)
+    w = np.power(u_cnt.astype(np.float64), float(weight_power))
+    if normalize_weights and w.size > 0:
+        w = w / float(w.mean())
+    return X_c[u_idx], y_c[u_idx], w
+
+
+def dedup_rows_with_inverse(X: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Return unique float32 feature rows and a 1D inverse index map (X_u[inv] == X)."""
+    X_c = np.ascontiguousarray(X, dtype=np.float32)
+    if X_c.ndim != 2:
+        raise ValueError(f"X must be 2D, got shape {X_c.shape}")
+    n = X_c.shape[0]
+    if n == 0:
+        return X_c.copy(), np.empty(0, dtype=np.int64)
+    if X_c.shape[1] == 0:
+        return X_c[:1].copy(), np.zeros(n, dtype=np.int64)
+
+    row_bytes = X_c.view(np.uint8).reshape(n, -1)
+    dt = np.dtype((np.void, row_bytes.shape[1]))
+    _, u_idx, u_inv = np.unique(row_bytes.view(dt).ravel(), return_index=True, return_inverse=True)
+    return X_c[u_idx], np.asarray(u_inv, dtype=np.int64).ravel()
+
+
+def fit_transform_tfidf_permissions(
+    X_tr: np.ndarray,
+    X_eval_list: Sequence[np.ndarray],
+    n_numeric: int = 6,
+) -> tuple[np.ndarray, list[np.ndarray]]:
+    """Apply log1p to numeric manifest counts and train-only sublinear TF-IDF to binary permissions."""
+    X_tr_arr = np.asarray(X_tr, dtype=np.float32)
+    if X_tr_arr.ndim != 2:
+        raise ValueError(f"X_tr must be 2D, got shape {X_tr_arr.shape}")
+    if n_numeric < 0 or n_numeric > X_tr_arr.shape[1]:
+        raise ValueError(f"n_numeric ({n_numeric}) out of range for {X_tr_arr.shape[1]} columns.")
+
+    tf = TfidfTransformer(sublinear_tf=True).fit(X_tr_arr[:, n_numeric:])
+
+    def _transform(X_in: np.ndarray) -> np.ndarray:
+        Xe = np.asarray(X_in, dtype=np.float32)
+        if Xe.ndim != 2 or Xe.shape[1] != X_tr_arr.shape[1]:
+            raise ValueError(
+                f"Expected 2D array with {X_tr_arr.shape[1]} columns, got shape {Xe.shape}"
+            )
+        if Xe.shape[0] == 0:
+            return np.empty((0, X_tr_arr.shape[1]), dtype=np.float32)
+        num_part = np.log1p(np.maximum(0.0, Xe[:, :n_numeric])).astype(np.float32)
+        perm_part = tf.transform(Xe[:, n_numeric:]).toarray().astype(np.float32)
+        return np.hstack([num_part, perm_part])
+
+    return _transform(X_tr_arr), [_transform(Xe) for Xe in X_eval_list]
 
 
 def make_dedup_dataset(df: pd.DataFrame, feature_cols: list[str], cutoff_year: int) -> tuple[pd.DataFrame, list[str], list[str]]:

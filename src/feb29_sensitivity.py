@@ -7,14 +7,18 @@ Reproduces:
     matched-to-temporal, dedup temporal) with HighestModDate-clustered 95% CIs.
   - EarliestModDate == HighestModDate cluster analysis (1980 defaults & top clusters).
 
-Outputs:
+Outputs (prefixed with --output-prefix, default "" or "fast_" under --fast):
   results/diagnostics/feb29_2008_date_clusters.txt
   results/tables/feb29_2008_sensitivity.csv
 
 Usage:
-    python src/feb29_sensitivity.py
+    python src/feb29_sensitivity.py [--fast] [--output-prefix PREFIX]
 """
 
+from __future__ import annotations
+
+import argparse
+from collections.abc import Sequence
 import time
 import numpy as np
 import pandas as pd
@@ -31,6 +35,8 @@ from benchmark import (
 from data_prep import (
     MANIFEST_NULL_CHECK_COLS,
     apply_cutoff_filter,
+    collapse_exact_xy,
+    dedup_rows_with_inverse,
     load_clean_base,
     load_real_malware,
     make_dedup_dataset,
@@ -43,6 +49,52 @@ from eval_utils import (
     build_shared_date_cluster_mult,
     point_metrics,
 )
+
+
+def _select_features(
+    X_tr: np.ndarray,
+    y_tr: np.ndarray,
+    seed: int,
+    fast: bool,
+) -> tuple[np.ndarray, int]:
+    """Return (boolean_mask, n_selected_features) via fast MDI or baseline RFECV."""
+    if fast:
+        try:
+            from fast_models import select_features_fast
+        except ImportError:  # pragma: no cover
+            from src.fast_models import select_features_fast
+
+        sel = np.asarray(
+            select_features_fast(X_tr, y_tr, seed=seed, method="mdi_et100", use_cache=True),
+            dtype=bool,
+        )
+        return sel, int(sel.sum())
+
+    rfecv = fit_rfecv_only(X_tr, y_tr, seed)
+    return rfecv.support_, int(rfecv.n_features_)
+
+
+def _fit_predict_et18(
+    X_tr: np.ndarray,
+    y_tr: np.ndarray,
+    X_te_list: Sequence[np.ndarray],
+    seed: int,
+    fast: bool,
+) -> list[np.ndarray]:
+    """Select features, fit ET18, and return int32 predictions for each test matrix."""
+    sel, _ = _select_features(X_tr, y_tr, seed, fast=fast)
+    et = ExtraTreesClassifier(n_estimators=18, random_state=seed, n_jobs=-1)
+    if fast:
+        X_tr_u, y_tr_u, w_tr = collapse_exact_xy(X_tr[:, sel], y_tr, weight_power=1.0)
+        et.fit(X_tr_u, y_tr_u, sample_weight=w_tr)
+        preds: list[np.ndarray] = []
+        for X_te in X_te_list:
+            X_te_u, te_inv = dedup_rows_with_inverse(X_te[:, sel])
+            preds.append(et.predict(X_te_u)[te_inv].astype(np.int32))
+        return preds
+
+    et.fit(X_tr[:, sel], y_tr)
+    return [et.predict(X_te[:, sel]).astype(np.int32) for X_te in X_te_list]
 
 
 def build_audit_text(df_raw: pd.DataFrame) -> str:
@@ -120,15 +172,40 @@ def summarize_row(
     }
 
 
-def main() -> None:
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        description="Audit '2/29/2008' clusters and run ET18 sensitivity with '2/29/2008' kept."
+    )
+    parser.add_argument(
+        "--fast",
+        action="store_true",
+        help="Use fast MDI feature selection (mdi_et100, cached), collapsed (X, y) fitting, and deduped prediction.",
+    )
+    parser.add_argument(
+        "--output-prefix",
+        type=str,
+        default=None,
+        help='Prefix for output filenames (defaults to "fast_" when --fast is set, "" otherwise).',
+    )
+    args = parser.parse_args(argv)
+    fast = bool(args.fast)
+    out_prefix = args.output_prefix if args.output_prefix is not None else ("fast_" if fast else "")
+
     DIAG_DIR.mkdir(parents=True, exist_ok=True)
     TABLES_DIR.mkdir(parents=True, exist_ok=True)
     t_total = time.perf_counter()
 
+    if fast:
+        print(
+            f"=== FAST MODE ENABLED: select_features_fast(method='mdi_et100', use_cache=True) + "
+            f"collapse_exact_xy + dedup_rows_with_inverse | output_prefix={out_prefix!r} ===",
+            flush=True,
+        )
+
     df_raw = load_real_malware()
     audit_txt = build_audit_text(df_raw)
     del df_raw
-    (DIAG_DIR / "feb29_2008_date_clusters.txt").write_text(audit_txt, encoding="utf-8")
+    (DIAG_DIR / f"{out_prefix}feb29_2008_date_clusters.txt").write_text(audit_txt, encoding="utf-8")
 
     df_base_229, feats = load_clean_base(drop_feb29=False)
     df_shared, kept_fams = apply_cutoff_filter(df_base_229, CUTOFF_YEAR)
@@ -159,14 +236,12 @@ def main() -> None:
         ("POOLED_2017_2020_excl_SMSreg", te_df[te_df["MalFamily"] != "SMSreg"]),
     ]
     win_preds = {wn: [] for wn, _ in temp_windows}
+    win_X = [wdf[feats].to_numpy(dtype=np.float32) for _, wdf in temp_windows]
     for seed in SEEDS:
         t0 = time.perf_counter()
-        rfecv = fit_rfecv_only(X_tr, y_tr, seed)
-        sel = rfecv.support_
-        et = ExtraTreesClassifier(n_estimators=18, random_state=seed, n_jobs=-1).fit(X_tr[:, sel], y_tr)
-        for wn, wdf in temp_windows:
-            Xw = wdf[feats].to_numpy(dtype=np.float32)[:, sel]
-            win_preds[wn].append(et.predict(Xw).astype(np.int32))
+        preds_seed = _fit_predict_et18(X_tr, y_tr, win_X, seed, fast=fast)
+        for (wn, _), yp in zip(temp_windows, preds_seed):
+            win_preds[wn].append(yp)
         print(f"temporal keep-229 seed={seed} done ({time.perf_counter()-t0:.1f}s)", flush=True)
 
     for wn, wdf in temp_windows:
@@ -192,10 +267,7 @@ def main() -> None:
         t0 = time.perf_counter()
         sss = StratifiedShuffleSplit(n_splits=1, test_size=0.30, random_state=seed)
         tr_idx, te_idx = next(sss.split(X_all, y_all))
-        rfecv = fit_rfecv_only(X_all[tr_idx], y_all[tr_idx], seed)
-        sel = rfecv.support_
-        et = ExtraTreesClassifier(n_estimators=18, random_state=seed, n_jobs=-1).fit(X_all[tr_idx][:, sel], y_all[tr_idx])
-        yp = et.predict(X_all[te_idx][:, sel]).astype(np.int32)
+        yp = _fit_predict_et18(X_all[tr_idx], y_all[tr_idx], [X_all[te_idx]], seed, fast=fast)[0]
         yt = y_all[te_idx]
         tr_maj = int(np.bincount(y_all[tr_idx], minlength=n_classes).argmax())
         r_nd.append(int(df_shared["_h_str"].iloc[te_idx].nunique()))
@@ -235,10 +307,7 @@ def main() -> None:
         t0 = time.perf_counter()
         sss = StratifiedShuffleSplit(n_splits=1, test_size=0.30, random_state=seed)
         tr_idx, te_idx = next(sss.split(X_d, y_d))
-        rfecv = fit_rfecv_only(X_d[tr_idx], y_d[tr_idx], seed)
-        sel = rfecv.support_
-        et = ExtraTreesClassifier(n_estimators=18, random_state=seed, n_jobs=-1).fit(X_d[tr_idx][:, sel], y_d[tr_idx])
-        yp = et.predict(X_d[te_idx][:, sel]).astype(np.int32)
+        yp = _fit_predict_et18(X_d[tr_idx], y_d[tr_idx], [X_d[te_idx]], seed, fast=fast)[0]
         yt = y_d[te_idx]
         tr_maj = int(np.bincount(y_d[tr_idx], minlength=n_classes_dedup).argmax())
 
@@ -281,10 +350,7 @@ def main() -> None:
     dd_preds = []
     for seed in SEEDS:
         t0 = time.perf_counter()
-        rfecv = fit_rfecv_only(X_tr_dd, y_tr_dd, seed)
-        sel = rfecv.support_
-        et = ExtraTreesClassifier(n_estimators=18, random_state=seed, n_jobs=-1).fit(X_tr_dd[:, sel], y_tr_dd)
-        dd_preds.append(et.predict(X_te_dd[:, sel]).astype(np.int32))
+        dd_preds.append(_fit_predict_et18(X_tr_dd, y_tr_dd, [X_te_dd], seed, fast=fast)[0])
         print(f"dedup_temporal keep-229 seed={seed} done ({time.perf_counter()-t0:.1f}s)", flush=True)
 
     dd_dbw, dd_nd = build_date_cluster_boot_weights(te_dd["_h_str"].to_numpy(), BOOT_SEED + 5666)
@@ -299,7 +365,7 @@ def main() -> None:
     ))
 
     out_df = pd.DataFrame(results)
-    out_df.to_csv(TABLES_DIR / "feb29_2008_sensitivity.csv", index=False)
+    out_df.to_csv(TABLES_DIR / f"{out_prefix}feb29_2008_sensitivity.csv", index=False)
     print(f"\nCompleted 2/29/2008 sensitivity in {time.perf_counter() - t_total:.1f}s")
     print(out_df.to_string(index=False))
 

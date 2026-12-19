@@ -17,7 +17,7 @@ Executes:
 6. Summary PNG figures (300 DPI), RFECV Seed 42 curves, runtime log, and results/README.md.
 
 Usage:
-    python src/benchmark.py [--mode {baseline,extended,all}] [--cache-rfecv | --no-cache-rfecv] [--deterministic-rfecv] [--no-timing-diff]
+    python src/benchmark.py [--mode {baseline,extended,fast,all}] [--cache-rfecv | --no-cache-rfecv] [--deterministic-rfecv] [--no-timing-diff] [--selector {mdi_et100,rfecv_u,none}] [--no-gbdt] [--dataset {kronodroid,synthetic}]
 """
 
 from __future__ import annotations
@@ -46,6 +46,7 @@ try:
     from data_prep import (
         GENERIC_FAMILIES,
         apply_cutoff_filter,
+        dedup_rows_with_inverse,
         filter_dataset,
         format_env_summary,
         get_feature_columns,
@@ -70,6 +71,7 @@ except ImportError:  # pragma: no cover
     from src.data_prep import (
         GENERIC_FAMILIES,
         apply_cutoff_filter,
+        dedup_rows_with_inverse,
         filter_dataset,
         format_env_summary,
         get_feature_columns,
@@ -521,9 +523,10 @@ def run_baseline(
         for wn, _ in temp_windows:
             Xw = win_X_t[wn]
             Xw_sel = Xw[:, sel]
+            Xw_u_sel, inv = dedup_rows_with_inverse(Xw_sel)
             yw = win_ytrue_t[wn]
             for mname, clf in fitted:
-                yp = clf.predict(Xw_sel).astype(np.int32)
+                yp = clf.predict(Xw_u_sel)[inv].astype(np.int32)
                 win_preds_t[wn][mname].append(yp)
                 if mname == "ET18":
                     et18_decomp_temp[wn].append(seen_unseen_decomposition(X_tr_t, Xw, yw, yp))
@@ -1195,7 +1198,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run the KronoDroid static malware family benchmark.")
     parser.add_argument(
         "--mode",
-        choices=["baseline", "extended", "all"],
+        choices=["baseline", "extended", "fast", "all"],
         default="baseline",
         help="Benchmark suite to run (default: baseline).",
     )
@@ -1224,6 +1227,24 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         action="store_true",
         default=False,
         help="Omit wall-clock durations from run_log.txt.",
+    )
+    parser.add_argument(
+        "--selector",
+        choices=["mdi_et100", "rfecv_u", "none"],
+        default="mdi_et100",
+        help="Feature selector for --mode fast (default: mdi_et100).",
+    )
+    parser.add_argument(
+        "--no-gbdt",
+        action="store_true",
+        default=False,
+        help="Exclude GBDT (XGB_u_exact_b64) in --mode fast.",
+    )
+    parser.add_argument(
+        "--dataset",
+        choices=["kronodroid", "synthetic"],
+        default="kronodroid",
+        help="Dataset for --mode fast (default: kronodroid).",
     )
     return parser.parse_args(argv)
 
@@ -1259,6 +1280,18 @@ def main(argv: Sequence[str] | None = None) -> None:
             os.environ.get("FAMDRIFT_DETERMINISTIC_RFECV", "0") == "1"
         )
         run_extended_benchmark(use_cache=resolved_cache, deterministic=det_bool)
+    if args.mode in ("fast", "all"):
+        try:
+            from fast_models import run_fast_benchmark
+        except ImportError:  # pragma: no cover
+            from src.fast_models import run_fast_benchmark
+        run_fast_benchmark(
+            dataset=args.dataset,
+            selector=args.selector,
+            include_gbdt=not args.no_gbdt,
+            use_cache=resolved_cache,
+            include_timing=not bool(args.no_timing_diff),
+        )
 
 
 if __name__ == "__main__":

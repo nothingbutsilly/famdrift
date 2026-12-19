@@ -61,6 +61,10 @@ uv pip install --python .venv\Scripts\python.exe -r requirements-dev.txt
 .venv\Scripts\python.exe src\ablations_and_date_controls.py
 .venv\Scripts\python.exe src\make_figures.py --mode baseline
 
+# Optional: run fast drift-resilient benchmark & Pareto plot (measured 23.6 min for 10 seeds x 5 regimes incl. XGB)
+.venv\Scripts\python.exe src\benchmark.py --mode fast
+.venv\Scripts\python.exe src\make_figures.py --mode fast
+
 # Optional: run extended models, calibration, rejection/AURC, Top-k, and AUT + extended figures
 .venv\Scripts\python.exe src\benchmark.py --mode extended
 .venv\Scripts\python.exe src\make_figures.py --mode extended
@@ -92,8 +96,8 @@ done
 
 ## Repository Structure
 
-- [`src/`](src/benchmark.py) — Data preparation ([`data_prep.py`](src/data_prep.py)), raw date/intent audit ([`audit_dataset.py`](src/audit_dataset.py)), shared evaluation & vectorized bootstrap utilities ([`eval_utils.py`](src/eval_utils.py)), main 10-seed baseline runner & CLI ([`benchmark.py`](src/benchmark.py)), extended drift-resilient modeling/calibration/AUT suite ([`extended_models.py`](src/extended_models.py)), matched and date-grouped controls ([`family_matched_controls.py`](src/family_matched_controls.py), [`ablations_and_date_controls.py`](src/ablations_and_date_controls.py)), diagnostics and sensitivities ([`feb29_sensitivity.py`](src/feb29_sensitivity.py), [`cv_and_batch_diagnostics.py`](src/cv_and_batch_diagnostics.py), [`label_consistency_probe.py`](src/label_consistency_probe.py)), and figure generation ([`make_figures.py`](src/make_figures.py)).
-- `tests/` — Synthetic-data `pytest` unit and schema-regression suite (run via [`requirements-dev.txt`](requirements-dev.txt)).
+- [`src/`](src/benchmark.py) — Data preparation ([`data_prep.py`](src/data_prep.py)), raw date/intent audit ([`audit_dataset.py`](src/audit_dataset.py)), shared evaluation & vectorized bootstrap utilities ([`eval_utils.py`](src/eval_utils.py)), main 10-seed baseline runner & CLI ([`benchmark.py`](src/benchmark.py)), fast compressed/MDI/TF-IDF/Cosine-kNN/blend track ([`fast_models.py`](src/fast_models.py)), extended drift-resilient modeling/calibration/AUT suite ([`extended_models.py`](src/extended_models.py)), matched and date-grouped controls ([`family_matched_controls.py`](src/family_matched_controls.py), [`ablations_and_date_controls.py`](src/ablations_and_date_controls.py)), diagnostics and sensitivities ([`feb29_sensitivity.py`](src/feb29_sensitivity.py), [`cv_and_batch_diagnostics.py`](src/cv_and_batch_diagnostics.py), [`label_consistency_probe.py`](src/label_consistency_probe.py)), and figure generation ([`make_figures.py`](src/make_figures.py)).
+- `tests/` — Synthetic-data `pytest` unit, fast-model, and schema-regression suite (`34` tests, including [`tests/synthetic_fixtures.py`](tests/synthetic_fixtures.py); run via [`requirements-dev.txt`](requirements-dev.txt)).
 - [`docs/`](docs/results.md) — Canonical results ([`results.md`](docs/results.md)), [methodology](docs/methodology.md), [limitations](docs/limitations.md), [reproducing guide](docs/reproducing.md), [glossary](docs/glossary.md), and [summary figures](docs/figures/accuracy_across_splits.png).
 - [`results/`](results/README.md) — Result tables under [`tables/`](results/tables/metrics_summary.csv), text diagnostics under [`diagnostics/`](results/diagnostics/filtering_manifest.txt), full-resolution plots under [`figures/`](results/figures/accuracy_by_window.png), and gitignored RFECV disk cache under `results/cache/`.
 - [`data/`](data/README.md) — Instructions for obtaining KronoDroid locally (gitignored).
@@ -112,4 +116,5 @@ Full details and exact supporting numbers are documented in [docs/limitations.md
 
 - **License:** MIT ([LICENSE](LICENSE), `Copyright (c) 2026 shrihxn`).
 - **Citation:** Metadata provided in [CITATION.cff](CITATION.cff).
+- **Release policy:** Only the latest GitHub release and its single git tag are retained (see [docs/reproducing.md](docs/reproducing.md#5-release--tag-policy)).
 - **Acknowledgements:** Built on the **KronoDroid** dataset (Guerra-Manzanares et al., *Computers & Security* 110, 2021; [`aleguma/kronodroid`](https://github.com/aleguma/kronodroid)), evaluating the static classification structure of **MAPFam** (Kumar et al., IEEE SIN 2021), and motivated by **TESSERACT** (Pendlebury et al., USENIX Security 2019; its operational constraints and AUT metric are not part of the baseline benchmark, while TESSERACT-style window-weighted AUT is implemented in the extended suite via [`src/extended_models.py`](src/extended_models.py)). Primary tables from [`src/benchmark.py`](src/benchmark.py) reproduced both in an earlier fresh clone (`4,374 s`) and on the refactored tree (`4,608.2 s`) within `0.005` pt (`54/56` rows of [`metrics_summary.csv`](results/tables/metrics_summary.csv) identical; standalone control/ablation scripts were run in the main environment).

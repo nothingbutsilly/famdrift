@@ -12,16 +12,20 @@ Arms (plus excl_SMSreg sub-evaluations on the same fitted predictions):
   dedup_temporal        chronological split after (vec, family) dedup (66 fams, 35 test)
   dedup_shuffled        family-matched shuffle of the deduplicated rows (66 fams, 35 test)
 
-Outputs:
+Outputs (prefixed with --output-prefix, default "" or "fast_" under --fast):
   results/tables/family_matched_control_runs.csv
   results/tables/family_matched_control_summary.csv
   results/tables/family_matched_control_gaps.csv
   results/tables/family_matched_control_per_family.csv
 
 Usage:
-    python src/family_matched_controls.py
+    python src/family_matched_controls.py [--fast] [--output-prefix PREFIX]
 """
 
+from __future__ import annotations
+
+import argparse
+from collections.abc import Sequence
 import time
 import numpy as np
 import pandas as pd
@@ -36,6 +40,8 @@ from benchmark import (
 )
 from data_prep import (
     apply_cutoff_filter,
+    collapse_exact_xy,
+    dedup_rows_with_inverse,
     load_clean_base,
     make_dedup_dataset,
 )
@@ -49,6 +55,29 @@ from eval_utils import (
 )
 
 
+def _select_features(
+    X_tr: np.ndarray,
+    y_tr: np.ndarray,
+    seed: int,
+    fast: bool,
+) -> tuple[np.ndarray, int]:
+    """Return (boolean_mask, n_selected_features) via fast MDI or baseline RFECV."""
+    if fast:
+        try:
+            from fast_models import select_features_fast
+        except ImportError:  # pragma: no cover
+            from src.fast_models import select_features_fast
+
+        sel = np.asarray(
+            select_features_fast(X_tr, y_tr, seed=seed, method="mdi_et100", use_cache=True),
+            dtype=bool,
+        )
+        return sel, int(sel.sum())
+
+    rfecv = fit_rfecv_only(X_tr, y_tr, seed)
+    return rfecv.support_, int(rfecv.n_features_)
+
+
 def matched_shuffle(y: np.ndarray, is_train: np.ndarray, seed: int) -> np.ndarray:
     """Permute train/test membership within each family (counts unchanged)."""
     rng = np.random.default_rng(seed)
@@ -59,9 +88,34 @@ def matched_shuffle(y: np.ndarray, is_train: np.ndarray, seed: int) -> np.ndarra
     return out
 
 
-def main() -> None:
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        description="Family-matched shuffle control unified with the main 10-seed protocol."
+    )
+    parser.add_argument(
+        "--fast",
+        action="store_true",
+        help="Use fast MDI feature selection (mdi_et100, cached), collapsed (X, y) fitting, and deduped prediction.",
+    )
+    parser.add_argument(
+        "--output-prefix",
+        type=str,
+        default=None,
+        help='Prefix for output CSV filenames (defaults to "fast_" when --fast is set, "" otherwise).',
+    )
+    args = parser.parse_args(argv)
+    fast = bool(args.fast)
+    out_prefix = args.output_prefix if args.output_prefix is not None else ("fast_" if fast else "")
+
     TABLES_DIR.mkdir(parents=True, exist_ok=True)
     t_total = time.perf_counter()
+
+    if fast:
+        print(
+            f"=== FAST MODE ENABLED: select_features_fast(method='mdi_et100', use_cache=True) + "
+            f"collapse_exact_xy + dedup_rows_with_inverse | output_prefix={out_prefix!r} ===",
+            flush=True,
+        )
 
     df_base, feats = load_clean_base()
     df_shared, fams_full = apply_cutoff_filter(df_base, CUTOFF_YEAR)
@@ -125,11 +179,16 @@ def main() -> None:
                     assert (y[tr] == fam_i).sum() == (y[temporal_mask] == fam_i).sum()
 
                 t0 = time.perf_counter()
-                rfecv = fit_rfecv_only(X[tr], y[tr], seed)
-                sel = rfecv.support_
+                sel, n_features = _select_features(X[tr], y[tr], seed, fast=fast)
                 et = ExtraTreesClassifier(n_estimators=18, random_state=seed, n_jobs=-1)
-                et.fit(X[tr][:, sel], y[tr])
-                pred = et.predict(X[te][:, sel]).astype(np.int32)
+                if fast:
+                    X_tr_u, y_tr_u, w_tr = collapse_exact_xy(X[tr][:, sel], y[tr], weight_power=1.0)
+                    et.fit(X_tr_u, y_tr_u, sample_weight=w_tr)
+                    X_te_u, te_inv = dedup_rows_with_inverse(X[te][:, sel])
+                    pred = et.predict(X_te_u)[te_inv].astype(np.int32)
+                else:
+                    et.fit(X[tr][:, sel], y[tr])
+                    pred = et.predict(X[te][:, sel]).astype(np.int32)
 
                 yt = y[te]
                 present = np.unique(yt).astype(np.int32)
@@ -155,7 +214,7 @@ def main() -> None:
                     "n_test": int(te.sum()),
                     "n_present_fams": int(len(present)),
                     "n_unique_dates": n_dates,
-                    "n_features": int(rfecv.n_features_),
+                    "n_features": n_features,
                     "acc": round(acc, 4),
                     "kappa": round(kap, 4),
                     "wf1": round(wf1, 4),
@@ -174,7 +233,7 @@ def main() -> None:
                 extra_store["all"][an]["n_test"].append(int(te.sum()))
                 extra_store["all"][an]["n_present_fams"].append(int(len(present)))
                 extra_store["all"][an]["n_unique_dates"].append(n_dates)
-                extra_store["all"][an]["n_features"].append(int(rfecv.n_features_))
+                extra_store["all"][an]["n_features"].append(n_features)
                 extra_store["all"][an]["seen_pct"].append(seen_pct)
                 extra_store["all"][an]["acc_seen"].append(acc_seen)
                 extra_store["all"][an]["acc_unseen"].append(acc_unseen)
@@ -183,7 +242,7 @@ def main() -> None:
                 extra_store["excl_SMSreg"][an]["n_test"].append(int(len(yt_ns)))
                 extra_store["excl_SMSreg"][an]["n_present_fams"].append(int(len(pres_ns)))
                 extra_store["excl_SMSreg"][an]["n_unique_dates"].append(n_dates_ns)
-                extra_store["excl_SMSreg"][an]["n_features"].append(int(rfecv.n_features_))
+                extra_store["excl_SMSreg"][an]["n_features"].append(n_features)
 
                 # Date-clustered bootstrap via eval_utils.bootstrap_from_weights
                 dbw = shared_date_mult[:, shared_date_inv[te_idx]]
@@ -205,7 +264,7 @@ def main() -> None:
                         "recall": 100.0 * float((pred[m] == fam_i).mean()),
                     })
 
-                pd.DataFrame(run_rows).to_csv(TABLES_DIR / "family_matched_control_runs.csv", index=False)
+                pd.DataFrame(run_rows).to_csv(TABLES_DIR / f"{out_prefix}family_matched_control_runs.csv", index=False)
                 print(
                     f"{an:16s} seed={seed} acc={acc:.2f}% kap={kap:.2f}% mf1={mf1:.2f}% "
                     f"excl_sms={acc_ns:.2f}% ({time.perf_counter() - t0:.1f}s)",
@@ -262,10 +321,10 @@ def main() -> None:
                 "mf1_gap_date_ci_hi": round(float(g_hi[3]), 4),
             })
 
-    pd.DataFrame(summary_rows).to_csv(TABLES_DIR / "family_matched_control_summary.csv", index=False)
-    pd.DataFrame(gap_rows).to_csv(TABLES_DIR / "family_matched_control_gaps.csv", index=False)
+    pd.DataFrame(summary_rows).to_csv(TABLES_DIR / f"{out_prefix}family_matched_control_summary.csv", index=False)
+    pd.DataFrame(gap_rows).to_csv(TABLES_DIR / f"{out_prefix}family_matched_control_gaps.csv", index=False)
     pf = pd.DataFrame(per_family_rows).groupby(["arm", "family", "n_train", "n_test"], as_index=False)["recall"].mean()
-    pf.round(2).to_csv(TABLES_DIR / "family_matched_control_per_family.csv", index=False)
+    pf.round(2).to_csv(TABLES_DIR / f"{out_prefix}family_matched_control_per_family.csv", index=False)
 
     print(f"\nCompleted unified family-matched control in {time.perf_counter() - t_total:.1f}s")
     print(pd.DataFrame(summary_rows).to_string(index=False))

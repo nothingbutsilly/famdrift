@@ -1,7 +1,7 @@
 """Generate concise, colorblind-safe summary figures for README.md and extended results.
 
 Usage:
-    python src/make_figures.py [--mode {baseline,extended,all}]
+    python src/make_figures.py [--mode {baseline,extended,fast,all}]
 """
 
 from __future__ import annotations
@@ -649,6 +649,505 @@ def fig7_extended_calibration_rejection_aut(ext_ra: pd.DataFrame, out_dir: Path 
     save_fig(fig, "extended_calibration_rejection_aut.png", out_dir=out_dir)
 
 
+# Measured baseline per-seed reference times (RFECV 87.5s + model fit, seconds)
+# used only when fast_timing_log.csv does not supply baseline rows.
+_BASELINE_REF_S_PER_SEED: dict[str, float] = {
+    "ET18": 88.1,
+    "RF100": 89.4,
+    "XGBoost": 128.7,
+    "LightGBM": 129.6,
+}
+
+_FAST_SHORT_LABELS: dict[str, str] = {
+    "ET200_u_exact_172": "ET200 exact",
+    "ET200_u_p05_sel_mdi": "ET200 p0.5 MDI",
+    "ET200_u_tfidf": "ET200 TF-IDF",
+    "RF200_u_p05_tfidf": "RF200 p0.5 TF-IDF",
+    "KNN5_cos_perms_u": "kNN5 cos",
+    "XGB_u_exact_b64": "XGB b64",
+    "FastDriftBlend": "FastDriftBlend",
+    "LightGBM": "LGB (base)",
+    "XGBoost": "XGB (base)",
+    "ET18": "ET18 (base)",
+    "RF100": "RF100 (base)",
+}
+
+
+def _short_fast_label(name: str) -> str:
+    txt = str(name)
+    if txt in _FAST_SHORT_LABELS:
+        return _FAST_SHORT_LABELS[txt]
+    return _short_label(txt, max_len=18)
+
+
+def _extract_model_seconds_per_seed(fast_tm: pd.DataFrame) -> dict[str, float]:
+    """Extract mean wall-clock seconds per seed for each model from fast_timing_log.csv."""
+    if fast_tm.empty:
+        return {}
+    model_col = _pick_col(fast_tm, ("model", "model_name", "variant", "name"))
+    if model_col is None:
+        return {}
+
+    df = fast_tm.copy()
+    if "regime" in df.columns and (df["regime"] == "temporal_le2016").any():
+        df = df[df["regime"] == "temporal_le2016"].copy()
+
+    # Drop generic non-model selector/overhead rows when matching model names.
+    df = df[df[model_col].notna()].copy()
+    if df.empty:
+        return {}
+
+    per_seed_col = _pick_col(
+        df,
+        ("total_s_per_seed", "sec_per_seed", "s_per_seed", "wall_s_per_seed", "mean_total_s", "mean_s"),
+    )
+    total_col = _pick_col(df, ("total_s", "total_sec", "wall_s", "seconds", "elapsed_s"))
+    component_cols = [
+        c for c in ("selector_s", "transform_s", "fit_s", "predict_s", "blend_s") if c in df.columns
+    ]
+
+    if per_seed_col is not None:
+        df["_sec"] = pd.to_numeric(df[per_seed_col], errors="coerce")
+        used_total_agg = False
+    elif total_col is not None:
+        df["_sec"] = pd.to_numeric(df[total_col], errors="coerce")
+        used_total_agg = True
+    elif component_cols:
+        df["_sec"] = sum(pd.to_numeric(df[c], errors="coerce").fillna(0.0) for c in component_cols)
+        used_total_agg = True
+    else:
+        return {}
+
+    df = df.dropna(subset=["_sec"])
+    if df.empty:
+        return {}
+
+    if "seed" in df.columns:
+        per_model_seed = df.groupby([model_col, "seed"], as_index=False)["_sec"].sum()
+        agg = per_model_seed.groupby(model_col)["_sec"].mean()
+    else:
+        # If there are stage rows (selector/fit/predict) per model, sum them per model.
+        if _pick_col(df, ("stage", "phase", "step")) is not None:
+            agg = df.groupby(model_col)["_sec"].sum()
+        else:
+            agg = df.groupby(model_col)["_sec"].mean()
+        if used_total_agg and "n_seeds" in df.columns:
+            n_seeds = pd.to_numeric(df.groupby(model_col)["n_seeds"].first(), errors="coerce")
+            agg = agg / n_seeds.where(n_seeds > 0, 1.0)
+
+    return {str(k): float(v) for k, v in agg.items() if np.isfinite(v) and v >= 0.0}
+
+
+def _extract_temporal_metrics(df: pd.DataFrame) -> pd.DataFrame:
+    """Return one row per model with pooled acc, excl_SMSreg acc, and pooled Macro-F1."""
+    if df.empty:
+        return pd.DataFrame(columns=["model", "acc", "excl_smsreg", "mf1"])
+    model_col = _pick_col(df, ("model", "model_name", "variant", "name"))
+    acc_col = _pick_col(df, ("acc_mean", "acc", "accuracy"))
+    if model_col is None or acc_col is None:
+        return pd.DataFrame(columns=["model", "acc", "excl_smsreg", "mf1"])
+
+    mf1_col = _pick_col(df, ("mf1_present_mean", "mf1_mean", "mf1_present", "macro_f1"))
+    excl_col = _pick_col(df, ("acc_excl_smsreg_mean", "acc_excl_smsreg", "excl_smsreg_acc"))
+
+    sub = df.copy()
+    if "regime" in sub.columns and (sub["regime"] == "temporal_le2016").any():
+        sub = sub[sub["regime"] == "temporal_le2016"].copy()
+
+    if "window" in sub.columns and (sub["window"] == "POOLED_2017_2020").any():
+        pooled = sub[sub["window"] == "POOLED_2017_2020"].drop_duplicates(subset=[model_col]).copy()
+    elif "window" in sub.columns:
+        first_win = str(sub["window"].iloc[0])
+        pooled = sub[sub["window"] == first_win].drop_duplicates(subset=[model_col]).copy()
+    else:
+        pooled = sub.drop_duplicates(subset=[model_col]).copy()
+
+    excl_map: dict[str, float] = {}
+    if "window" in sub.columns and (sub["window"] == "POOLED_2017_2020_excl_SMSreg").any():
+        ex_rows = sub[sub["window"] == "POOLED_2017_2020_excl_SMSreg"].drop_duplicates(subset=[model_col])
+        for _, r in ex_rows.iterrows():
+            val = pd.to_numeric(r[acc_col], errors="coerce")
+            if np.isfinite(val):
+                excl_map[str(r[model_col])] = float(val)
+    elif excl_col is not None:
+        for _, r in pooled.iterrows():
+            val = pd.to_numeric(r[excl_col], errors="coerce")
+            if np.isfinite(val):
+                excl_map[str(r[model_col])] = float(val)
+
+    rows = []
+    for _, r in pooled.iterrows():
+        m = str(r[model_col])
+        acc = pd.to_numeric(r[acc_col], errors="coerce")
+        if not np.isfinite(acc):
+            continue
+        mf1 = pd.to_numeric(r[mf1_col], errors="coerce") if mf1_col is not None else np.nan
+        rows.append(
+            {
+                "model": m,
+                "acc": float(acc),
+                "excl_smsreg": excl_map.get(m, np.nan),
+                "mf1": float(mf1) if np.isfinite(mf1) else np.nan,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def _pareto_frontier(xs: Sequence[float], ys: Sequence[float]) -> tuple[list[float], list[float]]:
+    """Return non-dominated frontier points maximizing y while minimizing x."""
+    pts = sorted(
+        ((float(x), float(y)) for x, y in zip(xs, ys) if np.isfinite(x) and np.isfinite(y) and x > 0),
+        key=lambda p: (p[0], -p[1]),
+    )
+    fx: list[float] = []
+    fy: list[float] = []
+    best_y = -np.inf
+    for x, y in pts:
+        if y > best_y:
+            fx.append(x)
+            fy.append(y)
+            best_y = y
+    return fx, fy
+
+
+def _annotate_non_overlapping(
+    ax: plt.Axes,
+    items: list[tuple[float, float, str, str]],
+    xlim: tuple[float, float],
+    ylim: tuple[float, float],
+) -> None:
+    """Place concise labels in normalized (log10-x, linear-y) space without collisions."""
+    if not items:
+        return
+    lx0, lx1 = np.log10(xlim[0]), np.log10(xlim[1])
+    ly0, ly1 = ylim[0], ylim[1]
+    span_x = max(1e-9, lx1 - lx0)
+    span_y = max(1e-9, ly1 - ly0)
+
+    def to_norm(x: float, y: float) -> tuple[float, float]:
+        return (np.log10(max(x, xlim[0])) - lx0) / span_x, (y - ly0) / span_y
+
+    def to_data(nx: float, ny: float) -> tuple[float, float]:
+        return float(10.0 ** (lx0 + nx * span_x)), float(ly0 + ny * span_y)
+
+    # Candidate relative offsets in normalized axes space.
+    offsets = [
+        (0.032, 0.055),
+        (0.032, -0.075),
+        (-0.032, 0.055),
+        (-0.032, -0.075),
+        (0.035, 0.115),
+        (0.035, -0.125),
+        (-0.035, 0.115),
+        (-0.035, -0.125),
+        (0.045, 0.175),
+        (0.045, -0.185),
+        (-0.045, 0.175),
+        (-0.045, -0.185),
+        (0.075, 0.015),
+        (-0.075, 0.015),
+    ]
+
+    placed_boxes: list[tuple[float, float, float, float]] = []
+    # Sort by x then y so labels stay deterministic and fan outward cleanly.
+    ordered = sorted(items, key=lambda t: (np.log10(max(t[0], xlim[0])), t[1]))
+    point_norms = [to_norm(t[0], t[1]) for t in ordered]
+
+    for idx, (x, y, text, color) in enumerate(ordered):
+        px, py = point_norms[idx]
+        w = max(0.09, 0.0135 * len(text) + 0.022)
+        h = 0.060
+
+        best_score = np.inf
+        best_nx, best_ny = float(np.clip(px + 0.03, 0.02, 0.98 - w)), float(np.clip(py + 0.05, 0.03, 0.97 - h))
+        for dx, dy in offsets:
+            cx = (px + dx) if dx >= 0 else (px + dx - w)
+            cy = (py + dy) if dy >= 0 else (py + dy - h)
+            # Keep box inside axes with padding.
+            nx0 = float(np.clip(cx, 0.02, 0.98 - w))
+            ny0 = float(np.clip(cy, 0.03, 0.97 - h))
+            nx1, ny1 = nx0 + w, ny0 + h
+
+            overlap = 0.0
+            for bx0, by0, bx1, by1 in placed_boxes:
+                ox = max(0.0, min(nx1, bx1) - max(nx0, bx0))
+                oy = max(0.0, min(ny1, by1) - max(ny0, by0))
+                overlap += ox * oy * 180.0
+            # Penalize covering ANY data marker (including its own).
+            for ox_p, oy_p in point_norms:
+                if nx0 - 0.022 <= ox_p <= nx1 + 0.022 and ny0 - 0.026 <= oy_p <= ny1 + 0.026:
+                    overlap += 6.0
+            dist = float(np.hypot((nx0 + 0.5 * w) - px, (ny0 + 0.5 * h) - py))
+            score = overlap + dist
+            if score < best_score:
+                best_score = score
+                best_nx, best_ny = nx0, ny0
+
+        # Resolve any remaining overlap with a short vertical nudge pass.
+        for _ in range(12):
+            nx0, ny0, nx1, ny1 = best_nx, best_ny, best_nx + w, best_ny + h
+            hit = False
+            for bx0, by0, bx1, by1 in placed_boxes:
+                if min(nx1, bx1) > max(nx0, bx0) and min(ny1, by1) > max(ny0, by0):
+                    hit = True
+                    push_up = by1 + 0.015
+                    push_dn = by0 - h - 0.015
+                    if push_up + h <= 0.97:
+                        best_ny = push_up
+                    elif push_dn >= 0.03:
+                        best_ny = push_dn
+                    else:
+                        best_nx = float(np.clip(best_nx + 0.04, 0.02, 0.98 - w))
+                    break
+            if not hit:
+                break
+
+        placed_boxes.append((best_nx, best_ny, best_nx + w, best_ny + h))
+        tx, ty = to_data(best_nx + 0.5 * w, best_ny + 0.5 * h)
+        ax.annotate(
+            text,
+            xy=(x, y),
+            xytext=(tx, ty),
+            fontsize=7.1,
+            fontweight="bold",
+            color=color,
+            va="center",
+            ha="center",
+            bbox=dict(boxstyle="round,pad=0.14", facecolor="#FFFFFF", edgecolor="none", alpha=0.88),
+            arrowprops=dict(arrowstyle="-", color="#94A3B8", linewidth=0.75, shrinkA=2, shrinkB=5),
+            zorder=6,
+        )
+
+
+def fig8_fast_speed_vs_accuracy(
+    fast_ms: pd.DataFrame,
+    fast_tm: pd.DataFrame,
+    base_ms: pd.DataFrame | None = None,
+    out_dir: Path = RESULTS_FIGURES_DIR,
+) -> None:
+    """Plot 2-panel Pareto comparison of wall-clock time per seed vs. accuracy and Macro-F1."""
+    if fast_ms.empty:
+        raise ValueError("fast_metrics_summary.csv is empty")
+    if fast_tm.empty:
+        raise ValueError("fast_timing_log.csv is empty")
+
+    fast_metrics = _extract_temporal_metrics(fast_ms)
+    if fast_metrics.empty:
+        raise ValueError("No valid temporal metric rows found in fast_metrics_summary.csv")
+
+    tm_map = _extract_model_seconds_per_seed(fast_tm)
+    if not tm_map:
+        raise ValueError("No valid timing rows found in fast_timing_log.csv")
+
+    fast_rows = []
+    for _, r in fast_metrics.iterrows():
+        m = str(r["model"])
+        t = tm_map.get(m, np.nan)
+        if not np.isfinite(t):
+            continue
+        # Ensure strictly positive x for log-scale plotting (e.g. 0s blend overhead).
+        fast_rows.append(
+            {
+                "model": m,
+                "label": _short_fast_label(m),
+                "sec": max(float(t), 0.1),
+                "acc": float(r["acc"]),
+                "excl": float(r["excl_smsreg"]),
+                "mf1": float(r["mf1"]),
+                "is_base": False,
+            }
+        )
+    if not fast_rows:
+        raise ValueError("No overlapping model names between fast_metrics_summary.csv and fast_timing_log.csv")
+
+    base_rows = []
+    used_ref_times = False
+    if base_ms is not None and not base_ms.empty:
+        base_metrics = _extract_temporal_metrics(base_ms)
+        target_bases = ("ET18", "RF100", "LightGBM", "XGBoost")
+        for _, r in base_metrics.iterrows():
+            m = str(r["model"])
+            if m not in target_bases:
+                continue
+            if m in tm_map and tm_map[m] > 0:
+                t = tm_map[m]
+            elif m in _BASELINE_REF_S_PER_SEED:
+                t = _BASELINE_REF_S_PER_SEED[m]
+                used_ref_times = True
+            else:
+                continue
+            base_rows.append(
+                {
+                    "model": m,
+                    "label": _short_fast_label(m),
+                    "sec": max(float(t), 0.1),
+                    "acc": float(r["acc"]),
+                    "excl": float(r["excl_smsreg"]),
+                    "mf1": float(r["mf1"]),
+                    "is_base": True,
+                }
+            )
+
+    all_rows = fast_rows + base_rows
+    all_secs = [r["sec"] for r in all_rows]
+    x_lo = max(0.08, min(all_secs) * 0.55)
+    x_hi = max(all_secs) * 2.15
+
+    # Y limits with generous breathing room for labels.
+    acc_vals = [v for r in all_rows for v in (r["acc"], r["excl"]) if np.isfinite(v)]
+    y_acc_lo = max(0.0, min(acc_vals) - 6.0)
+    y_acc_hi = min(102.0, max(acc_vals) + 10.0)
+
+    mf1_vals = [r["mf1"] for r in all_rows if np.isfinite(r["mf1"])]
+    if mf1_vals:
+        y_mf1_lo = max(0.0, min(mf1_vals) - 4.0)
+        y_mf1_hi = min(102.0, max(mf1_vals) + 6.0)
+    else:
+        y_mf1_lo, y_mf1_hi = 0.0, 40.0
+
+    fig, axes = plt.subplots(1, 2, figsize=(11.6, 5.1))
+
+    # Panel (a): Wall-clock time per seed vs. Pooled & excl_SMSreg Accuracy
+    ax0 = axes[0]
+    for r in fast_rows:
+        if np.isfinite(r["excl"]):
+            ax0.plot([r["sec"], r["sec"]], [r["acc"], r["excl"]], color=C_SKY, linewidth=1.2, linestyle=":", zorder=2)
+    for r in base_rows:
+        if np.isfinite(r["excl"]):
+            ax0.plot([r["sec"], r["sec"]], [r["acc"], r["excl"]], color=C_GRAY, linewidth=1.0, linestyle=":", zorder=2)
+
+    fx_a = [r["sec"] for r in fast_rows]
+    fy_a = [r["acc"] for r in fast_rows]
+    ax0.scatter(fx_a, fy_a, s=68, marker="o", color=C_BLUE, edgecolor=C_DARK, linewidth=0.8, zorder=4, label="Fast: Pooled 2017-2020")
+
+    fex_x = [r["sec"] for r in fast_rows if np.isfinite(r["excl"])]
+    fex_y = [r["excl"] for r in fast_rows if np.isfinite(r["excl"])]
+    if fex_x:
+        ax0.scatter(fex_x, fex_y, s=60, marker="D", color=C_ORANGE, edgecolor=C_DARK, linewidth=0.8, zorder=4, label="Fast: Excl. SMSreg")
+
+    if base_rows:
+        ax0.scatter(
+            [r["sec"] for r in base_rows],
+            [r["acc"] for r in base_rows],
+            s=70,
+            marker="s",
+            facecolor="#FFFFFF",
+            edgecolor=C_VERMILION,
+            linewidth=1.5,
+            zorder=4,
+            label="Baseline: Pooled 2017-2020",
+        )
+        bex_x = [r["sec"] for r in base_rows if np.isfinite(r["excl"])]
+        bex_y = [r["excl"] for r in base_rows if np.isfinite(r["excl"])]
+        if bex_x:
+            ax0.scatter(
+                bex_x,
+                bex_y,
+                s=58,
+                marker="D",
+                facecolor="#FFFFFF",
+                edgecolor=C_PURPLE,
+                linewidth=1.4,
+                zorder=4,
+                label="Baseline: Excl. SMSreg",
+            )
+
+    pf_x, pf_y = _pareto_frontier([r["sec"] for r in all_rows], [r["acc"] for r in all_rows])
+    if len(pf_x) >= 2:
+        ax0.plot(pf_x, pf_y, color=C_GREEN, linestyle="--", linewidth=1.6, alpha=0.85, zorder=3, label="Pooled Pareto frontier")
+
+    ax0.set_xscale("log")
+    ax0.set_xlim(x_lo, x_hi)
+    ax0.set_ylim(y_acc_lo, y_acc_hi)
+    ax0.set_xlabel("Wall-Clock Time per Seed (s, log scale)")
+    ax0.set_ylabel("Temporal Accuracy (%)")
+    ax0.set_title("(a) Speed vs. Pooled & Excl. SMSreg Accuracy")
+    ax0.spines["top"].set_visible(False)
+    ax0.spines["right"].set_visible(False)
+
+    lbl_items_a = []
+    for r in all_rows:
+        anchor_y = r["excl"] if np.isfinite(r["excl"]) and r["excl"] > r["acc"] else r["acc"]
+        lbl_items_a.append((r["sec"], anchor_y, r["label"], C_DARK if not r["is_base"] else C_VERMILION))
+    _annotate_non_overlapping(ax0, lbl_items_a, (x_lo, x_hi), (y_acc_lo, y_acc_hi))
+
+    # Panel (b): Wall-clock time per seed vs. Pooled Macro-F1
+    ax1 = axes[1]
+    if mf1_vals:
+        f_mf1 = [r for r in fast_rows if np.isfinite(r["mf1"])]
+        b_mf1 = [r for r in base_rows if np.isfinite(r["mf1"])]
+        if f_mf1:
+            ax1.scatter(
+                [r["sec"] for r in f_mf1],
+                [r["mf1"] for r in f_mf1],
+                s=68,
+                marker="o",
+                color=C_BLUE,
+                edgecolor=C_DARK,
+                linewidth=0.8,
+                zorder=4,
+            )
+        if b_mf1:
+            ax1.scatter(
+                [r["sec"] for r in b_mf1],
+                [r["mf1"] for r in b_mf1],
+                s=70,
+                marker="s",
+                facecolor="#FFFFFF",
+                edgecolor=C_VERMILION,
+                linewidth=1.5,
+                zorder=4,
+            )
+        pf2_x, pf2_y = _pareto_frontier(
+            [r["sec"] for r in f_mf1 + b_mf1],
+            [r["mf1"] for r in f_mf1 + b_mf1],
+        )
+        if len(pf2_x) >= 2:
+            ax1.plot(pf2_x, pf2_y, color=C_GREEN, linestyle="--", linewidth=1.6, alpha=0.85, zorder=3)
+        lbl_items_b = [
+            (r["sec"], r["mf1"], r["label"], C_DARK if not r["is_base"] else C_VERMILION)
+            for r in f_mf1 + b_mf1
+        ]
+        _annotate_non_overlapping(ax1, lbl_items_b, (x_lo, x_hi), (y_mf1_lo, y_mf1_hi))
+    else:
+        ax1.text(0.5, 0.5, "Macro-F1 column unavailable", ha="center", va="center", transform=ax1.transAxes, color=C_GRAY)
+
+    ax1.set_xscale("log")
+    ax1.set_xlim(x_lo, x_hi)
+    ax1.set_ylim(y_mf1_lo, y_mf1_hi)
+    ax1.set_xlabel("Wall-Clock Time per Seed (s, log scale)")
+    ax1.set_ylabel("Pooled Macro-F1 (%)")
+    ax1.set_title("(b) Speed vs. Pooled Macro-F1")
+    ax1.spines["top"].set_visible(False)
+    ax1.spines["right"].set_visible(False)
+
+    handles, labels = ax0.get_legend_handles_labels()
+    fig.suptitle("Fast Track vs. Baseline: Speed-Accuracy Pareto Frontier (Temporal 2017-2020)", fontsize=12.0, fontweight="bold", y=0.98)
+    fig.tight_layout(rect=(0.0, 0.08, 1.0, 0.94))
+    fig.legend(
+        handles,
+        labels,
+        loc="lower center",
+        bbox_to_anchor=(0.5, 0.01),
+        ncol=min(5, max(1, len(labels))),
+        fontsize=8.2,
+        frameon=True,
+        facecolor="#FFFFFF",
+        edgecolor="#CBD5E1",
+    )
+    if used_ref_times:
+        fig.text(
+            0.5,
+            -0.015,
+            "Note: Baseline per-seed times use measured probe references (RFECV 87.5s + model fit); fast times from fast_timing_log.csv.",
+            ha="center",
+            va="top",
+            fontsize=7.6,
+            color="#475569",
+        )
+    save_fig(fig, "fast_speed_vs_accuracy.png", out_dir=out_dir)
+
+
 def run_baseline_figures(tables_dir: Path = TABLES_DIR, out_dir: Path = OUT_DIR) -> None:
     ms = pd.read_csv(tables_dir / "metrics_summary.csv")
     fc = pd.read_csv(tables_dir / "family_matched_control_summary.csv")
@@ -690,15 +1189,41 @@ def run_extended_figures(
     return True
 
 
+def run_fast_figures(
+    tables_dir: Path = TABLES_DIR,
+    out_dir: Path = RESULTS_FIGURES_DIR,
+    *,
+    require: bool = True,
+) -> bool:
+    fast_ms_path = tables_dir / "fast_metrics_summary.csv"
+    fast_tm_path = tables_dir / "fast_timing_log.csv"
+    missing = [str(p) for p in (fast_ms_path, fast_tm_path) if not p.exists()]
+    if missing:
+        if require:
+            raise FileNotFoundError(f"Fast figure inputs missing: {', '.join(missing)}")
+        print(
+            "Notice: skipping fast figures because fast CSVs are not present "
+            f"({', '.join(Path(m).name for m in missing)})."
+        )
+        return False
+
+    fast_ms = pd.read_csv(fast_ms_path)
+    fast_tm = pd.read_csv(fast_tm_path)
+    base_ms_path = tables_dir / "metrics_summary.csv"
+    base_ms = pd.read_csv(base_ms_path) if base_ms_path.exists() else None
+    fig8_fast_speed_vs_accuracy(fast_ms, fast_tm, base_ms=base_ms, out_dir=out_dir)
+    return True
+
+
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Generate FAMDrift baseline and extended benchmark summary figures from CSV tables.",
+        description="Generate FAMDrift baseline, extended, and fast benchmark summary figures from CSV tables.",
     )
     parser.add_argument(
         "--mode",
-        choices=("baseline", "extended", "all"),
+        choices=("baseline", "extended", "fast", "all"),
         default="all",
-        help="Figure set to generate: baseline (docs/figures), extended (results/figures), or all (default).",
+        help="Figure set to generate: baseline (docs/figures), extended (results/figures), fast (results/figures), or all (default).",
     )
     return parser.parse_args(argv)
 
@@ -719,6 +1244,12 @@ def main(
             tables_dir=tables_dir,
             out_dir=results_out_dir,
             require=(args.mode == "extended"),
+        )
+    if args.mode in ("fast", "all"):
+        run_fast_figures(
+            tables_dir=tables_dir,
+            out_dir=results_out_dir,
+            require=(args.mode == "fast"),
         )
 
 

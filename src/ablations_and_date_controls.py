@@ -7,7 +7,7 @@
    (A) all rows, 38 families; (B) 32 non-exclusive families keeping 6/15/2018; (C) 32 families
    with 6/15/2018 removed.
 
-Outputs:
+Outputs (prefixed with --output-prefix, default "" or "fast_" under --fast):
   results/tables/et18_vs_et500.csv
   results/tables/june15_2018_scenarios.csv
   results/tables/date_grouped_control_runs.csv
@@ -16,14 +16,18 @@ Outputs:
   results/tables/dedup_decomposition_ladder.csv
 
 Usage:
-    python src/ablations_and_date_controls.py
+    python src/ablations_and_date_controls.py [--fast] [--include-lgb] [--output-prefix PREFIX]
 """
 
+from __future__ import annotations
+
+import argparse
 from bisect import bisect_left, insort
+from collections.abc import Sequence
 import time
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import ExtraTreesClassifier
+from sklearn.ensemble import ExtraTreesClassifier, RandomForestClassifier
 
 try:
     from benchmark import (
@@ -35,6 +39,8 @@ try:
     )
     from data_prep import (
         apply_cutoff_filter,
+        collapse_exact_xy,
+        dedup_rows_with_inverse,
         load_clean_base,
         make_dedup_dataset,
     )
@@ -57,6 +63,8 @@ except ImportError:  # pragma: no cover
     )
     from src.data_prep import (
         apply_cutoff_filter,
+        collapse_exact_xy,
+        dedup_rows_with_inverse,
         load_clean_base,
         make_dedup_dataset,
     )
@@ -69,6 +77,70 @@ except ImportError:  # pragma: no cover
         point_metrics,
         seen_unseen_decomposition,
     )
+
+
+def _select_features(
+    X_tr: np.ndarray,
+    y_tr: np.ndarray,
+    seed: int,
+    fast: bool,
+) -> tuple[np.ndarray, int]:
+    """Return (boolean_mask, n_selected_features) via fast MDI or baseline RFECV."""
+    if fast:
+        try:
+            from fast_models import select_features_fast
+        except ImportError:  # pragma: no cover
+            from src.fast_models import select_features_fast
+
+        sel = np.asarray(
+            select_features_fast(X_tr, y_tr, seed=seed, method="mdi_et100", use_cache=True),
+            dtype=bool,
+        )
+        return sel, int(sel.sum())
+
+    rfecv = fit_rfecv_only(X_tr, y_tr, seed)
+    return rfecv.support_, int(rfecv.n_features_)
+
+
+def _make_fast_scenario_models(seed: int, include_lgb: bool = False) -> list[tuple[str, object, bool]]:
+    """Return (name, estimator, use_collapsed_fit) tuples for fast June 15 scenario runs."""
+    import xgboost as xgb
+
+    models: list[tuple[str, object, bool]] = [
+        ("ET500", ExtraTreesClassifier(n_estimators=500, random_state=seed, n_jobs=-1), True),
+        ("ET18", ExtraTreesClassifier(n_estimators=18, random_state=seed, n_jobs=-1), True),
+        ("RF100", RandomForestClassifier(n_estimators=100, random_state=seed, n_jobs=-1), True),
+        (
+            "XGB_u_exact_b64",
+            xgb.XGBClassifier(
+                n_estimators=100,
+                max_bin=64,
+                random_state=seed,
+                n_jobs=-1,
+                tree_method="hist",
+                eval_metric="mlogloss",
+            ),
+            True,
+        ),
+    ]
+    if include_lgb:
+        import lightgbm as lgb
+
+        models.append((
+            "LightGBM",
+            lgb.LGBMClassifier(
+                n_estimators=250,
+                learning_rate=0.02,
+                num_leaves=31,
+                min_child_samples=20,
+                colsample_bytree=0.8,
+                random_state=seed,
+                n_jobs=-1,
+                verbose=-1,
+            ),
+            False,
+        ))
+    return models
 
 
 def solve_date_grouped_partition(
@@ -220,6 +292,8 @@ def eval_et18_vs_et500(
     feats: list[str],
     fam_to_idx: dict[str, int],
     n_classes: int,
+    fast: bool = False,
+    output_prefix: str = "",
 ) -> pd.DataFrame:
     print("\n=== ALL-172 ET18 vs ET500 (SEEDS 42-51) ===", flush=True)
     X_te = te_df[feats].to_numpy(dtype=np.float32)
@@ -238,6 +312,10 @@ def eval_et18_vs_et500(
         te_df.loc[no_sms, "_h_str"].to_numpy(), BOOT_SEED + 777 + sum(ord(c) for c in "POOLED_2017_2020_excl_SMSreg")
     )
 
+    if fast:
+        X_tr_u, y_tr_u, w_tr = collapse_exact_xy(X_tr, y_tr, weight_power=1.0)
+        X_te_u, te_inv = dedup_rows_with_inverse(X_te)
+
     out_rows = []
     for n_est in (18, 500):
         t0 = time.perf_counter()
@@ -246,8 +324,13 @@ def eval_et18_vs_et500(
         sms_corr, sms_pred = [], []
 
         for seed in SEEDS:
-            et = ExtraTreesClassifier(n_estimators=n_est, random_state=seed, n_jobs=-1).fit(X_tr, y_tr)
-            yp = et.predict(X_te).astype(np.int32)
+            et = ExtraTreesClassifier(n_estimators=n_est, random_state=seed, n_jobs=-1)
+            if fast:
+                et.fit(X_tr_u, y_tr_u, sample_weight=w_tr)
+                yp = et.predict(X_te_u)[te_inv].astype(np.int32)
+            else:
+                et.fit(X_tr, y_tr)
+                yp = et.predict(X_te).astype(np.int32)
             skey = str(seed)
             preds_all[skey] = yp
             preds_ns[skey] = yp[no_sms]
@@ -296,7 +379,7 @@ def eval_et18_vs_et500(
             flush=True,
         )
     df_out = pd.DataFrame(out_rows)
-    df_out.to_csv(TABLES_DIR / "et18_vs_et500.csv", index=False)
+    df_out.to_csv(TABLES_DIR / f"{output_prefix}et18_vs_et500.csv", index=False)
     return df_out
 
 
@@ -307,8 +390,19 @@ def eval_june15_scenarios(
     feats: list[str],
     fam_to_idx: dict[str, int],
     n_classes: int,
+    fast: bool = False,
+    include_lgb: bool = False,
+    output_prefix: str = "",
 ) -> pd.DataFrame:
-    print("\n=== 6/15/2018 THREE SCENARIOS (A, B, C) ACROSS 5 MODELS (SEEDS 42-51) ===", flush=True)
+    if fast:
+        model_names = [m[0] for m in _make_fast_scenario_models(SEEDS[0], include_lgb=include_lgb)]
+        print(
+            f"\n=== 6/15/2018 THREE SCENARIOS (A, B, C) [FAST: {len(model_names)} MODELS={model_names}] (SEEDS 42-51) ===",
+            flush=True,
+        )
+    else:
+        model_names = [m[0] for m in make_models(SEEDS[0])]
+        print("\n=== 6/15/2018 THREE SCENARIOS (A, B, C) ACROSS 5 MODELS (SEEDS 42-51) ===", flush=True)
     t0 = time.perf_counter()
     te_excl_615 = te_df[te_df["_h_str"] != "6/15/2018"]
     fams_32 = sorted(te_excl_615["MalFamily"].unique().tolist())
@@ -319,7 +413,6 @@ def eval_june15_scenarios(
         ("B_32_non_excl_fams_incl_6_15_2018", te_df[te_df["MalFamily"].isin(fams_32)]),
         ("C_32_non_excl_fams_excl_6_15_2018", te_excl_615),
     ]
-    model_names = [m[0] for m in make_models(SEEDS[0])]
     tr_maj = int(np.bincount(y_tr, minlength=n_classes).argmax())
 
     sc_X = {sn: sdf[feats].to_numpy(dtype=np.float32) for sn, sdf in scenarios}
@@ -330,13 +423,24 @@ def eval_june15_scenarios(
 
     for seed in SEEDS:
         ts = time.perf_counter()
-        rfecv = fit_rfecv_only(X_tr, y_tr, seed)
-        sel = rfecv.support_
+        sel, _ = _select_features(X_tr, y_tr, seed, fast=fast)
         X_tr_sel = X_tr[:, sel]
-        for mname, clf in make_models(seed):
-            clf.fit(X_tr_sel, y_tr)
-            for sn, _ in scenarios:
-                preds[sn][mname].append(clf.predict(sc_X[sn][:, sel]).astype(np.int32))
+        if fast:
+            X_tr_u, y_tr_u, w_tr = collapse_exact_xy(X_tr_sel, y_tr, weight_power=1.0)
+            sc_dedup = {sn: dedup_rows_with_inverse(sc_X[sn][:, sel]) for sn, _ in scenarios}
+            for mname, clf, use_col in _make_fast_scenario_models(seed, include_lgb=include_lgb):
+                if use_col:
+                    clf.fit(X_tr_u, y_tr_u, sample_weight=w_tr)
+                else:
+                    clf.fit(X_tr_sel, y_tr)
+                for sn, _ in scenarios:
+                    X_te_u, te_inv = sc_dedup[sn]
+                    preds[sn][mname].append(clf.predict(X_te_u)[te_inv].astype(np.int32))
+        else:
+            for mname, clf in make_models(seed):
+                clf.fit(X_tr_sel, y_tr)
+                for sn, _ in scenarios:
+                    preds[sn][mname].append(clf.predict(sc_X[sn][:, sel]).astype(np.int32))
         print(f"  scenario seed={seed} done ({time.perf_counter()-ts:.1f}s)", flush=True)
 
     rows = []
@@ -375,13 +479,21 @@ def eval_june15_scenarios(
             })
 
     df_sc = pd.DataFrame(rows)
-    df_sc.to_csv(TABLES_DIR / "june15_2018_scenarios.csv", index=False)
+    df_sc.to_csv(TABLES_DIR / f"{output_prefix}june15_2018_scenarios.csv", index=False)
     print(f"6/15/2018 scenarios completed in {time.perf_counter()-t0:.1f}s")
     print(df_sc.to_string(index=False))
     return df_sc
 
 
-def eval_date_grouped_controls(df_shared: pd.DataFrame, df_dedup: pd.DataFrame, fams_full: list[str], fams_dedup: list[str], feats: list[str]) -> None:
+def eval_date_grouped_controls(
+    df_shared: pd.DataFrame,
+    df_dedup: pd.DataFrame,
+    fams_full: list[str],
+    fams_dedup: list[str],
+    feats: list[str],
+    fast: bool = False,
+    output_prefix: str = "",
+) -> None:
     print("\n=== DATE-GROUPED SHUFFLE CONTROL (FULL & DEDUP, SEEDS 42-51) ===", flush=True)
     run_rows, summary_rows, tva_rows = [], [], []
 
@@ -424,10 +536,16 @@ def eval_date_grouped_controls(df_shared: pd.DataFrame, df_dedup: pd.DataFrame, 
             ach_te = np.bincount(y[te], minlength=n_classes)
             achieved_per_seed.append(ach_te)
 
-            rfecv = fit_rfecv_only(X[tr], y[tr], seed)
-            sel = rfecv.support_
-            et = ExtraTreesClassifier(n_estimators=18, random_state=seed, n_jobs=-1).fit(X[tr][:, sel], y[tr])
-            pred = et.predict(X[te][:, sel]).astype(np.int32)
+            sel, n_features = _select_features(X[tr], y[tr], seed, fast=fast)
+            et = ExtraTreesClassifier(n_estimators=18, random_state=seed, n_jobs=-1)
+            if fast:
+                X_tr_u, y_tr_u, w_tr = collapse_exact_xy(X[tr][:, sel], y[tr], weight_power=1.0)
+                et.fit(X_tr_u, y_tr_u, sample_weight=w_tr)
+                X_te_u, te_inv = dedup_rows_with_inverse(X[te][:, sel])
+                pred = et.predict(X_te_u)[te_inv].astype(np.int32)
+            else:
+                et.fit(X[tr][:, sel], y[tr])
+                pred = et.predict(X[te][:, sel]).astype(np.int32)
 
             yt = y[te]
             present = np.unique(yt).astype(np.int32)
@@ -451,7 +569,7 @@ def eval_date_grouped_controls(df_shared: pd.DataFrame, df_dedup: pd.DataFrame, 
             run_rows.append({
                 "arm": arm_name, "seed": seed, "n_train": int(tr.sum()), "n_test": int(te.sum()),
                 "l1_count_err": l1_err, "n_present_fams": int(len(present)), "n_unique_dates": n_dates,
-                "pct_dates_gt2016": round(pct_gt2016, 2), "n_features": int(rfecv.n_features_),
+                "pct_dates_gt2016": round(pct_gt2016, 2), "n_features": n_features,
                 "acc": round(acc, 4), "kappa": round(kap, 4), "wf1": round(wf1, 4), "mf1_present": round(mf1, 4),
                 "acc_excl_smsreg": round(acc_ns, 4), "kappa_excl_smsreg": round(kap_ns, 4), "mf1_excl_smsreg": round(mf1_ns, 4),
                 "seen_pct": round(seen_pct, 4),
@@ -465,7 +583,7 @@ def eval_date_grouped_controls(df_shared: pd.DataFrame, df_dedup: pd.DataFrame, 
             extra_store["all"]["n_test"].append(int(te.sum()))
             extra_store["all"]["n_present_fams"].append(int(len(present)))
             extra_store["all"]["n_unique_dates"].append(n_dates)
-            extra_store["all"]["n_features"].append(int(rfecv.n_features_))
+            extra_store["all"]["n_features"].append(n_features)
             extra_store["all"]["seen_pct"].append(seen_pct)
             extra_store["all"]["acc_seen"].append(acc_seen)
             extra_store["all"]["acc_unseen"].append(acc_unseen)
@@ -475,7 +593,7 @@ def eval_date_grouped_controls(df_shared: pd.DataFrame, df_dedup: pd.DataFrame, 
             extra_store["excl_SMSreg"]["n_test"].append(int(len(yt_ns)))
             extra_store["excl_SMSreg"]["n_present_fams"].append(int(len(pres_ns)))
             extra_store["excl_SMSreg"]["n_unique_dates"].append(n_dates_ns)
-            extra_store["excl_SMSreg"]["n_features"].append(int(rfecv.n_features_))
+            extra_store["excl_SMSreg"]["n_features"].append(n_features)
 
             dbw = shared_date_mult[:, shared_date_inv[te_idx]]
             dbo_all, _, _ = bootstrap_from_weights(yt, {"ET18": pred}, n_classes, present, dbw, train_maj)
@@ -536,25 +654,43 @@ def eval_date_grouped_controls(df_shared: pd.DataFrame, df_dedup: pd.DataFrame, 
                 "mean_test_diff": round(float(ach_te_f.mean() - target_te[fi]), 2),
             })
 
-    pd.DataFrame(run_rows).to_csv(TABLES_DIR / "date_grouped_control_runs.csv", index=False)
+    pd.DataFrame(run_rows).to_csv(TABLES_DIR / f"{output_prefix}date_grouped_control_runs.csv", index=False)
     sum_df = pd.DataFrame(summary_rows)
-    sum_df.to_csv(TABLES_DIR / "date_grouped_control_summary.csv", index=False)
+    sum_df.to_csv(TABLES_DIR / f"{output_prefix}date_grouped_control_summary.csv", index=False)
     tva_df = pd.DataFrame(tva_rows).sort_values(["arm", "target_n_test"], ascending=[True, False])
-    tva_df.to_csv(TABLES_DIR / "date_grouped_control_targets.csv", index=False)
+    tva_df.to_csv(TABLES_DIR / f"{output_prefix}date_grouped_control_targets.csv", index=False)
 
-    # Build 4-step dedup matched-35 ladder using main metrics_summary.csv & family_matched_control_summary.csv
-    ms_path = TABLES_DIR / "metrics_summary.csv"
-    fc_path = TABLES_DIR / "family_matched_control_summary.csv"
+    # Build 4-step dedup matched-35 ladder using matching metrics_summary & family_matched_control_summary tables
+    ms_path = TABLES_DIR / f"{output_prefix}metrics_summary.csv"
+    fc_path = TABLES_DIR / f"{output_prefix}family_matched_control_summary.csv"
     if not ms_path.exists() or not fc_path.exists():
+        if fast:
+            print(
+                f"\nSkipping {output_prefix}dedup_decomposition_ladder.csv: prerequisite tables not found "
+                f"({ms_path.name}, {fc_path.name}).",
+                flush=True,
+            )
+            return
         raise FileNotFoundError(
             "Missing prerequisite summary tables; run src/benchmark.py and src/family_matched_controls.py first."
         )
     ms = pd.read_csv(ms_path)
     fc = pd.read_csv(fc_path)
-    r_rand = ms[(ms["regime"] == "dedup_random_70_30") & (ms["window"] == "matched_dedup_35_fams") & (ms["model"] == "ET18")].iloc[0]
-    r_shuf = fc[(fc["arm"] == "dedup_shuffled") & (fc["scope"] == "all")].iloc[0]
+    rand_model = "ET18"
+    ms_rand = ms[(ms["regime"] == "dedup_random_70_30") & (ms["window"] == "matched_dedup_35_fams") & (ms["model"] == rand_model)]
+    fc_shuf = fc[(fc["arm"] == "dedup_shuffled") & (fc["scope"] == "all")]
+    fc_temp = fc[(fc["arm"] == "dedup_temporal") & (fc["scope"] == "all")]
+    if fast and (ms_rand.empty or fc_shuf.empty or fc_temp.empty):
+        print(
+            f"\nSkipping {output_prefix}dedup_decomposition_ladder.csv: matching {rand_model}/dedup rows not found "
+            f"in {ms_path.name} / {fc_path.name}.",
+            flush=True,
+        )
+        return
+    r_rand = ms_rand.iloc[0]
+    r_shuf = fc_shuf.iloc[0]
     r_dg = sum_df[(sum_df["arm"] == "dedup_date_grouped_shuffled") & (sum_df["scope"] == "all")].iloc[0]
-    r_temp = fc[(fc["arm"] == "dedup_temporal") & (fc["scope"] == "all")].iloc[0]
+    r_temp = fc_temp.iloc[0]
 
     ladder = []
     for step_name, row in [
@@ -577,14 +713,47 @@ def eval_date_grouped_controls(df_shared: pd.DataFrame, df_dedup: pd.DataFrame, 
         })
     lad_df = pd.DataFrame(ladder)
     lad_df["acc_drop_from_prev_pt"] = (-lad_df["acc_mean"].diff()).round(4)
-    lad_df.to_csv(TABLES_DIR / "dedup_decomposition_ladder.csv", index=False)
+    lad_df.to_csv(TABLES_DIR / f"{output_prefix}dedup_decomposition_ladder.csv", index=False)
     print("\n4-Step Dedup Matched-35 Ladder:")
     print(lad_df.to_string(index=False))
 
 
-def main() -> None:
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        description="Ablation and date-grouped control experiments."
+    )
+    parser.add_argument(
+        "--fast",
+        action="store_true",
+        help="Use fast MDI feature selection (mdi_et100, cached), collapsed (X, y) fitting, deduped prediction, and XGB_u_exact_b64 in June 15 scenarios.",
+    )
+    parser.add_argument(
+        "--include-lgb",
+        action="store_true",
+        help="Include raw LightGBM in June 15 scenarios under --fast (default False under --fast; always included without --fast).",
+    )
+    parser.add_argument(
+        "--output-prefix",
+        type=str,
+        default=None,
+        help='Prefix for output CSV filenames (defaults to "fast_" when --fast is set, "" otherwise).',
+    )
+    args = parser.parse_args(argv)
+    fast = bool(args.fast)
+    include_lgb = bool(args.include_lgb)
+    out_prefix = args.output_prefix if args.output_prefix is not None else ("fast_" if fast else "")
+
     TABLES_DIR.mkdir(parents=True, exist_ok=True)
     t_total = time.perf_counter()
+
+    if fast:
+        print(
+            f"=== FAST MODE ENABLED: select_features_fast(method='mdi_et100', use_cache=True) + "
+            f"collapse_exact_xy + dedup_rows_with_inverse + XGB_u_exact_b64 | "
+            f"include_lgb={include_lgb} | output_prefix={out_prefix!r} ===",
+            flush=True,
+        )
+
     df_base, feats = load_clean_base()
     df_shared, fams_full = apply_cutoff_filter(df_base, CUTOFF_YEAR)
     df_dedup, fams_dedup, _ = make_dedup_dataset(df_shared, feats, CUTOFF_YEAR)
@@ -596,9 +765,12 @@ def main() -> None:
     X_tr = tr_df[feats].to_numpy(dtype=np.float32)
     y_tr = np.array([fam_to_idx[f] for f in tr_df["MalFamily"]], dtype=np.int32)
 
-    eval_et18_vs_et500(X_tr, y_tr, te_df, feats, fam_to_idx, n_classes)
-    eval_date_grouped_controls(df_shared, df_dedup, fams_full, fams_dedup, feats)
-    eval_june15_scenarios(X_tr, y_tr, te_df, feats, fam_to_idx, n_classes)
+    eval_et18_vs_et500(X_tr, y_tr, te_df, feats, fam_to_idx, n_classes, fast=fast, output_prefix=out_prefix)
+    eval_date_grouped_controls(df_shared, df_dedup, fams_full, fams_dedup, feats, fast=fast, output_prefix=out_prefix)
+    eval_june15_scenarios(
+        X_tr, y_tr, te_df, feats, fam_to_idx, n_classes,
+        fast=fast, include_lgb=include_lgb, output_prefix=out_prefix,
+    )
 
     print(f"\nCompleted ablations and date-grouped controls in {time.perf_counter() - t_total:.1f}s")
 
