@@ -96,10 +96,10 @@ For iterative development and CI without the KronoDroid archive, [`tests/synthet
 
 ## 5. Release & Tag Policy
 
-This repository keeps **only the latest release and its single annotated git tag** (both locally and on `origin`). For every future release:
+This repository keeps **only the latest GitHub release** on the Releases page while **retaining all historical git tags** in git history (both locally and on `origin`). For every future release:
 1. Bump `version` and `date-released` in [`CITATION.cff`](../CITATION.cff), commit, and push `main`.
 2. Create and push the new annotated tag (`git tag -a vX.Y.Z -m "FAMDrift vX.Y.Z"` and `git push origin vX.Y.Z`).
-3. Publish the new GitHub release marked `--latest` (`gh release create vX.Y.Z --title "FAMDrift vX.Y.Z" --notes-file ... --latest`) so it sits at the top of the releases list.
-4. Delete all superseded GitHub releases (`gh release delete <old_tag> --yes`), then remove all superseded remote (`git push origin --delete <old_tag>`) and local (`git tag -d <old_tag>`) tags so only `vX.Y.Z` remains.
+3. Publish the new GitHub release marked `--latest` (`gh release create vX.Y.Z --title "FAMDrift vX.Y.Z" --notes-file ... --latest`) so it sits at the top of the Releases page.
+4. Remove superseded GitHub releases (`gh release delete <old_tag> --yes`) **without** deleting their git tags — keep all prior tags intact in git history.
 
 > **Note on `ET18` vs. `ET18_all172`:** Canonical `RFECV` + `ET(18)` (`28.07 ± 3.76%` pooled temporal accuracy in `metrics_summary.csv`) is distinct from the no-`RFECV` `ET18_all172` reference (`34.64 ± 14.34%` in `et18_vs_et500.csv`).

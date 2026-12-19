@@ -128,4 +128,4 @@ Full details and supporting numbers are in [docs/limitations.md](docs/limitation
 
 - **License:** MIT ([LICENSE](LICENSE), `Copyright (c) 2026 shrihxn`).
 - **Citation:** See [CITATION.cff](CITATION.cff). Built on **KronoDroid** (Guerra-Manzanares et al., *Computers & Security* 110, 2021; definitions in [kronodroid_definitions.txt](results/diagnostics/kronodroid_definitions.txt) pending journal PDF verification), evaluating **MAPFam**'s static pipeline (Kumar et al., IEEE SIN 2021), and motivated by **TESSERACT** (Pendlebury et al., USENIX Security 2019).
-- **Release policy:** Only the latest GitHub release and its single annotated git tag are kept ([docs/reproducing.md](docs/reproducing.md#5-release--tag-policy)).
+- **Release policy:** Only the latest GitHub release is kept on the Releases page; all historical git tags remain in git history ([docs/reproducing.md](docs/reproducing.md#5-release--tag-policy)).
