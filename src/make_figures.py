@@ -18,8 +18,8 @@ import pandas as pd
 
 BASE_DIR = Path(__file__).resolve().parents[1]
 TABLES_DIR = BASE_DIR / "results" / "tables"
-OUT_DIR = BASE_DIR / "docs" / "figures"
 RESULTS_FIGURES_DIR = BASE_DIR / "results" / "figures"
+OUT_DIR = RESULTS_FIGURES_DIR
 
 # Okabe-Ito colorblind-safe palette
 C_BLUE = "#0072B2"
@@ -87,18 +87,18 @@ def fig1_et18_regimes(ms: pd.DataFrame, out_dir: Path = OUT_DIR) -> None:
         r = ms[(ms["regime"] == reg) & (ms["window"] == win) & (ms["model"] == "ET18")].iloc[0]
         rows.append((label, float(r["acc_mean"]), float(r["acc_date_ci_lo"]), float(r["acc_date_ci_hi"]), col))
 
-    fig, ax = plt.subplots(figsize=(8.6, 4.4))
+    fig, ax = plt.subplots(figsize=(6.2, 5.0))
     y = np.arange(len(rows))[::-1]
     for yi, (_, m, lo, hi, col) in zip(y, rows):
         ax.barh(yi, m, height=0.58, color=col, edgecolor=C_DARK, linewidth=0.7, alpha=0.92)
         ax.errorbar(m, yi, xerr=[[m - lo], [hi - m]], fmt="none", ecolor=C_DARK, elinewidth=1.6, capsize=4)
-        ax.text(hi + 1.2, yi, f"{m:.2f}% [{lo:.2f}, {hi:.2f}]", va="center", ha="left", fontsize=9.2, fontweight="bold")
+        ax.text(hi + 1.4, yi, f"{m:.1f}%\n[{lo:.1f}, {hi:.1f}]", va="center", ha="left", fontsize=7.9, fontweight="bold")
 
     ax.set_yticks(y)
-    ax.set_yticklabels([r[0] for r in rows], fontsize=9.5)
-    ax.set_xlim(0, 107)
-    ax.set_xlabel("ET(18) Test Accuracy (%) with 95% Date-Clustered CI")
-    ax.set_title("ET(18) Accuracy Across Random, Deduplicated, and Time-Ordered Splits")
+    ax.set_yticklabels([r[0] for r in rows], fontsize=8.8)
+    ax.set_xlim(0, 112)
+    ax.set_xlabel("ET(18) Test Accuracy (%) [95% Date CI]", fontsize=9.5)
+    ax.set_title("ET(18) Accuracy Across Splits", fontsize=11.2)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
     save_fig(fig, "accuracy_across_splits.png", out_dir=out_dir)
@@ -117,23 +117,23 @@ def fig2_dedup_ladder(ms: pd.DataFrame, fc: pd.DataFrame, dg: pd.DataFrame, lad:
         ("4. Dedup\nTime-Ordered", float(r4["acc_mean"]), float(r4["acc_date_ci_lo"]), float(r4["acc_date_ci_hi"]), C_VERMILION, float(lad.iloc[3]["acc_drop_from_prev_pt"])),
     ]
 
-    fig, ax = plt.subplots(figsize=(8.6, 4.5))
+    fig, ax = plt.subplots(figsize=(6.8, 4.7))
     x = np.arange(len(steps))
     vals = [s[1] for s in steps]
     lo_err = [s[1] - s[2] for s in steps]
     hi_err = [s[3] - s[1] for s in steps]
     cols = [s[4] for s in steps]
 
-    ax.bar(x, vals, width=0.54, color=cols, edgecolor=C_DARK, linewidth=0.8, alpha=0.92)
-    ax.errorbar(x, vals, yerr=[lo_err, hi_err], fmt="none", ecolor=C_DARK, elinewidth=1.7, capsize=5)
+    ax.bar(x, vals, width=0.56, color=cols, edgecolor=C_DARK, linewidth=0.8, alpha=0.92)
+    ax.errorbar(x, vals, yerr=[lo_err, hi_err], fmt="none", ecolor=C_DARK, elinewidth=1.6, capsize=4.5)
 
     for xi, (_, v, lo, hi, _, _) in zip(x, steps):
-        ax.text(xi, hi + 1.5, f"{v:.2f}%\n[{lo:.2f}, {hi:.2f}]", ha="center", va="bottom", fontsize=9.0, fontweight="bold")
+        ax.text(xi, hi + 1.6, f"{v:.2f}%\n[{lo:.1f}, {hi:.1f}]", ha="center", va="bottom", fontsize=8.1, fontweight="bold")
 
     delta_labels = [
-        (0, 1, 66.5, "-12.95 pts\n(family proportions)"),
-        (1, 2, 57.5, "+2.29 pts\n(date grouping)"),
-        (2, 3, 57.5, "-17.69 pts\n(time-ordered split effect)"),
+        (0, 1, 67.5, "-12.95 pts\n(proportions)"),
+        (1, 2, 58.0, "+2.29 pts\n(dates)"),
+        (2, 3, 58.0, "-17.69 pts\n(time split)"),
     ]
     for i0, i1, ybox, txt in delta_labels:
         ax.text(
@@ -142,25 +142,25 @@ def fig2_dedup_ladder(ms: pd.DataFrame, fc: pd.DataFrame, dg: pd.DataFrame, lad:
             txt,
             ha="center",
             va="bottom",
-            fontsize=8.3,
+            fontsize=7.8,
             color=C_DARK,
-            bbox=dict(boxstyle="round,pad=0.25", facecolor="#F8FAFC", edgecolor="#CBD5E1"),
+            bbox=dict(boxstyle="round,pad=0.22", facecolor="#F8FAFC", edgecolor="#CBD5E1"),
         )
 
     ax.set_xticks(x)
-    ax.set_xticklabels([s[0] for s in steps], fontsize=9.3)
-    ax.set_ylim(0, 79)
-    ax.set_ylabel("ET(18) Accuracy (%) [95% Date CI]")
-    ax.set_title("Four-Step Decomposition of the 28.35-pt Matched-35 Dedup Gap")
+    ax.set_xticklabels([s[0] for s in steps], fontsize=8.4)
+    ax.set_ylim(0, 81)
+    ax.set_ylabel("ET(18) Accuracy (%) [95% Date CI]", fontsize=9.5)
+    ax.set_title("Matched-35 Dedup Gap Ladder (28.35 pts)", fontsize=11.0)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
     fig.text(
         0.5,
-        -0.04,
-        "Note: Macro-F1 moves the other way in step 3 (24.13 -> 20.50); CIs overlap (Robtes/Airpush composition mismatch applies).",
+        -0.03,
+        "Note: Macro-F1 moves opposite in step 3 (24.13 -> 20.50); CIs overlap.",
         ha="center",
         va="top",
-        fontsize=8.4,
+        fontsize=7.8,
         color="#475569",
     )
     save_fig(fig, "dedup_gap_decomposition.png", out_dir=out_dir)
@@ -170,7 +170,7 @@ def fig3_et18_vs_et500(r3e: pd.DataFrame, out_dir: Path = OUT_DIR) -> None:
     et18 = r3e[r3e["model"] == "ET18_all172"].iloc[0]
     et500 = r3e[r3e["model"] == "ET500_all172"].iloc[0]
 
-    fig, axes = plt.subplots(1, 2, figsize=(8.8, 4.3), sharey=True)
+    fig, axes = plt.subplots(2, 1, figsize=(5.4, 6.2), sharex=True, sharey=True)
     panels = [
         ("Pooled 2017-2020 (n=8,921)", "acc_mean", "acc_std", "acc_date_ci_lo", "acc_date_ci_hi"),
         ("Excluding SMSreg (n=4,335)", "acc_excl_smsreg_mean", "acc_excl_smsreg_std", "acc_excl_smsreg_date_ci_lo", "acc_excl_smsreg_date_ci_hi"),
@@ -184,25 +184,26 @@ def fig3_et18_vs_et500(r3e: pd.DataFrame, out_dir: Path = OUT_DIR) -> None:
         sds = [s18, s5]
         cols = [C_VERMILION, C_BLUE]
         ax.bar(xs, means, width=0.44, color=cols, edgecolor=C_DARK, linewidth=0.8, alpha=0.88)
-        ax.errorbar(xs, means, yerr=sds, fmt="o", color=C_DARK, elinewidth=2.2, capsize=6, label="10-seed mean +/- 1 SD")
+        ax.errorbar(xs, means, yerr=sds, fmt="o", color=C_DARK, elinewidth=2.1, capsize=6, label="10-seed mean +/- 1 SD")
         ax.plot([0.30, 0.30], [lo18, hi18], color=C_PURPLE, linewidth=3.4, label="95% date CI")
         ax.plot([1.30, 1.30], [lo5, hi5], color=C_PURPLE, linewidth=3.4)
 
         y_t18 = max(m18 + s18, hi18) + 2.0
         y_t5 = max(m5 + s5, hi5) + 2.0
-        ax.text(0, y_t18, f"{m18:.2f} ± {s18:.2f}%\nCI [{lo18:.1f}, {hi18:.1f}]", ha="center", va="bottom", fontsize=8.5, fontweight="bold")
-        ax.text(1, y_t5, f"{m5:.2f} ± {s5:.2f}%\nCI [{lo5:.1f}, {hi5:.1f}]", ha="center", va="bottom", fontsize=8.5, fontweight="bold")
+        ax.text(0, y_t18, f"{m18:.2f} ± {s18:.2f}%\nCI [{lo18:.1f}, {hi18:.1f}]", ha="center", va="bottom", fontsize=8.3, fontweight="bold")
+        ax.text(1, y_t5, f"{m5:.2f} ± {s5:.2f}%\nCI [{lo5:.1f}, {hi5:.1f}]", ha="center", va="bottom", fontsize=8.3, fontweight="bold")
         ax.set_xticks(xs)
-        ax.set_xticklabels(["ET18 (18 trees)\nDo not cite alone", "ET500 (500 trees)\nStable reference"], fontsize=9.2)
-        ax.set_title(title, fontsize=10.5)
+        ax.set_xticklabels(["ET18 (18 trees)\nDo not cite alone", "ET500 (500 trees)\nStable reference"], fontsize=9.0)
+        ax.set_title(title, fontsize=10.3)
         ax.set_xlim(-0.55, 1.58)
-        ax.set_ylim(0, 66)
+        ax.set_ylim(0, 68)
+        ax.set_ylabel("Accuracy (%)")
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
 
-    axes[0].set_ylabel("Accuracy (%) — No RFECV, All 172 Features")
-    axes[1].legend(loc="upper right", fontsize=8.3, frameon=True, facecolor="#FFFFFF", edgecolor="#CBD5E1")
-    fig.suptitle("Tree-Sampling Noise: ET(18) vs. ET(500) (10-seed mean +/- SD)", fontsize=11.5, fontweight="bold", y=1.02)
+    axes[0].legend(loc="upper right", fontsize=8.0, frameon=True, facecolor="#FFFFFF", edgecolor="#CBD5E1")
+    fig.suptitle("Tree-Sampling Noise: ET(18) vs. ET(500)\n(All 172 features, 10-seed mean +/- SD)", fontsize=11.0, fontweight="bold", y=0.99)
+    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.94))
     save_fig(fig, "et18_vs_et500_variance.png", out_dir=out_dir)
 
 
@@ -224,7 +225,7 @@ def fig4_june15_scenarios(ms: pd.DataFrame, r3s: pd.DataFrame, out_dir: Path = O
     mf1_lo = [float(r["mf1_present_mean"]) - float(r["mf1_present_date_ci_lo"]) for r in rows]
     mf1_hi = [float(r["mf1_present_date_ci_hi"]) - float(r["mf1_present_mean"]) for r in rows]
 
-    fig, ax = plt.subplots(figsize=(8.4, 4.4))
+    fig, ax = plt.subplots(figsize=(6.2, 4.9))
     x = np.arange(3)
     w = 0.34
     ax.bar(x - w / 2, acc_m, width=w, color=C_BLUE, edgecolor=C_DARK, linewidth=0.75, label="Accuracy (%)")
@@ -233,19 +234,19 @@ def fig4_june15_scenarios(ms: pd.DataFrame, r3s: pd.DataFrame, out_dir: Path = O
     ax.errorbar(x + w / 2, mf1_m, yerr=[mf1_lo, mf1_hi], fmt="none", ecolor=C_DARK, elinewidth=1.5, capsize=4)
 
     for xi in x:
-        ax.text(xi - w / 2, acc_m[xi] + acc_hi[xi] + 1.0, f"{acc_m[xi]:.2f}%", ha="center", va="bottom", fontsize=8.8, fontweight="bold")
+        ax.text(xi - w / 2, acc_m[xi] + acc_hi[xi] + 1.0, f"{acc_m[xi]:.1f}%", ha="center", va="bottom", fontsize=8.2, fontweight="bold")
         suf = "†" if xi == 2 else ""
-        ax.text(xi + w / 2, mf1_m[xi] + mf1_hi[xi] + 1.0, f"{mf1_m[xi]:.2f}%{suf}", ha="center", va="bottom", fontsize=8.8, fontweight="bold")
+        ax.text(xi + w / 2, mf1_m[xi] + mf1_hi[xi] + 1.0, f"{mf1_m[xi]:.1f}%{suf}", ha="center", va="bottom", fontsize=8.2, fontweight="bold")
 
-    ax.text(0.55, 39.2, "-1.7 pts MF1\n(6 excl. fams out)", ha="center", va="center", fontsize=8.3, bbox=dict(boxstyle="round,pad=0.24", facecolor="#F8FAFC", edgecolor="#CBD5E1"))
-    ax.text(1.75, 39.2, "-4.78 pts MF1\n(6/15/18 batch out)", ha="center", va="center", fontsize=8.3, bbox=dict(boxstyle="round,pad=0.24", facecolor="#F8FAFC", edgecolor="#CBD5E1"))
+    ax.text(0.55, 39.2, "-1.7 pts MF1\n(6 excl. fams)", ha="center", va="center", fontsize=7.8, bbox=dict(boxstyle="round,pad=0.22", facecolor="#F8FAFC", edgecolor="#CBD5E1"))
+    ax.text(1.75, 39.2, "-4.78 pts MF1\n(6/15/18 out)", ha="center", va="center", fontsize=7.8, bbox=dict(boxstyle="round,pad=0.22", facecolor="#F8FAFC", edgecolor="#CBD5E1"))
 
     ax.set_xticks(x)
-    ax.set_xticklabels(labels, fontsize=9.1)
-    ax.set_ylim(0, 46)
-    ax.set_ylabel("ET(18) Score (%) [95% Date CI]")
-    ax.set_title("6/15/2018 Batch Effect on Pooled Accuracy and Macro-F1 (ET18; † = upward CI bias)")
-    ax.legend(loc="upper left", fontsize=9, frameon=True, facecolor="#FFFFFF", edgecolor="#CBD5E1")
+    ax.set_xticklabels(["A: All 38\nincl. 6/15/18\n(n=8,921)", "B: 32 shared\nincl. 6/15/18\n(n=8,789)", "C: 32 shared\nexcl. 6/15/18\n(n=8,340)"], fontsize=8.6)
+    ax.set_ylim(0, 47)
+    ax.set_ylabel("ET(18) Score (%) [95% Date CI]", fontsize=9.5)
+    ax.set_title("6/15/2018 Batch Effect (ET18; † = upward CI bias)", fontsize=10.6)
+    ax.legend(loc="upper left", fontsize=8.3, frameon=True, facecolor="#FFFFFF", edgecolor="#CBD5E1")
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
     save_fig(fig, "june15_2018_scenarios.png", out_dir=out_dir)
@@ -286,30 +287,30 @@ def fig5_top3_family_share(t3: pd.DataFrame, out_dir: Path = OUT_DIR) -> None:
             top3_total += val
         rest.append(max(0.0, 100.0 - top3_total))
 
-    fig, ax = plt.subplots(figsize=(9.0, 4.7))
-    x = np.arange(len(order))
-    bottom = np.zeros(len(order), dtype=float)
+    fig, ax = plt.subplots(figsize=(6.4, 5.2))
+    y = np.arange(len(order))[::-1]
+    left = np.zeros(len(order), dtype=float)
 
     for fam, legend_lbl, col, txt_col in series_defs:
         vals = np.array(data[fam], dtype=float)
-        ax.bar(x, vals, width=0.58, bottom=bottom, color=col, edgecolor=C_DARK, linewidth=0.6, label=legend_lbl)
-        for xi, v in enumerate(vals):
-            if v >= 5.0:
-                ax.text(xi, bottom[xi] + v / 2.0, f"{v:.1f}%", ha="center", va="center", fontsize=8.0, color=txt_col, fontweight="bold")
-        bottom = bottom + vals
+        ax.barh(y, vals, height=0.60, left=left, color=col, edgecolor=C_DARK, linewidth=0.6, label=legend_lbl)
+        for yi, li, v in zip(y, left, vals):
+            if v >= 8.0:
+                ax.text(li + v / 2.0, yi, f"{v:.1f}%", ha="center", va="center", fontsize=7.6, color=txt_col, fontweight="bold")
+        left = left + vals
 
     re_a = np.array(rest, dtype=float)
-    ax.bar(x, re_a, width=0.58, bottom=bottom, color="#E2E8F0", edgecolor=C_DARK, linewidth=0.6, label="All remaining families")
-    for xi, v in enumerate(re_a):
-        if v >= 5.0:
-            ax.text(xi, bottom[xi] + v / 2.0, f"{v:.1f}%", ha="center", va="center", fontsize=8.0, color="#475569", fontweight="bold")
+    ax.barh(y, re_a, height=0.60, left=left, color="#E2E8F0", edgecolor=C_DARK, linewidth=0.6, label="All remaining families")
+    for yi, li, v in zip(y, left, re_a):
+        if v >= 8.0:
+            ax.text(li + v / 2.0, yi, f"{v:.1f}%", ha="center", va="center", fontsize=7.6, color="#475569", fontweight="bold")
 
-    ax.set_xticks(x)
-    ax.set_xticklabels(labels, fontsize=8.9)
-    ax.set_ylim(0, 104)
-    ax.set_ylabel("Window Composition (% of Rows)")
-    ax.set_title("Top-3 Family Share Shift Across Training, Random, and Temporal Windows")
-    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.14), ncol=4, fontsize=8.2, frameon=True, facecolor="#FFFFFF", edgecolor="#CBD5E1")
+    ax.set_yticks(y)
+    ax.set_yticklabels(labels, fontsize=8.4)
+    ax.set_xlim(0, 102)
+    ax.set_xlabel("Window Composition (% of Rows)", fontsize=9.5)
+    ax.set_title("Top-3 Family Share Shift Across Windows", fontsize=11.0)
+    ax.legend(loc="upper center", bbox_to_anchor=(0.48, -0.15), ncol=2, fontsize=7.8, frameon=True, facecolor="#FFFFFF", edgecolor="#CBD5E1")
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
     save_fig(fig, "top3_family_shares.png", out_dir=out_dir)
@@ -370,8 +371,8 @@ def fig6_extended_model_comparison(ext_ms: pd.DataFrame, out_dir: Path = RESULTS
     y = np.arange(n_models, dtype=float)
     palette = [C_BLUE, C_SKY, C_GREEN, C_ORANGE, C_VERMILION, C_PURPLE, C_GRAY]
 
-    fig_h = max(4.2, 0.44 * n_models + 1.5)
-    fig, axes = plt.subplots(1, 2, figsize=(11.2, fig_h), sharey=True)
+    panel_h = max(3.6, 0.31 * n_models + 0.8)
+    fig, axes = plt.subplots(2, 1, figsize=(6.8, panel_h * 2.0))
 
     acc_vals = pooled[acc_col].to_numpy(dtype=float)
     acc_lo_col = _pick_col(pooled, ("acc_date_ci_lo", "acc_ci_lo"))
@@ -454,10 +455,13 @@ def fig6_extended_model_comparison(ext_ms: pd.DataFrame, out_dir: Path = RESULTS
     else:
         ax1.text(0.5, 0.5, "Macro-F1 column unavailable", ha="center", va="center", transform=ax1.transAxes, color=C_GRAY)
         ax1.set_title("Pooled Macro-F1")
+    ax1.set_yticks(y)
+    ax1.set_yticklabels([_short_label(m) for m in models], fontsize=8.5)
     ax1.spines["top"].set_visible(False)
     ax1.spines["right"].set_visible(False)
 
-    fig.suptitle("Extended Benchmark: Temporal Model & Ablation Comparison (Pooled 2017-2020)", fontsize=11.5, fontweight="bold", y=1.01)
+    fig.suptitle("Extended Benchmark: Temporal Model & Ablation Comparison\n(Pooled 2017-2020, Seed 42)", fontsize=11.0, fontweight="bold", y=0.99)
+    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.94))
     save_fig(fig, "extended_model_comparison.png", out_dir=out_dir)
 
 
@@ -477,7 +481,7 @@ def fig7_extended_calibration_rejection_aut(ext_ra: pd.DataFrame, out_dir: Path 
     if ext_ra.empty:
         raise ValueError("extended_rejection_aut.csv is empty")
 
-    fig, axes = plt.subplots(1, 3, figsize=(13.4, 4.4))
+    fig, axes = plt.subplots(1, 3, figsize=(12.6, 4.1))
     palette = [C_BLUE, C_VERMILION, C_GREEN, C_ORANGE, C_PURPLE, C_SKY]
 
     # Panel 1: Probability Calibration (ECE / NLL)
@@ -1005,7 +1009,7 @@ def fig8_fast_speed_vs_accuracy(
     else:
         y_mf1_lo, y_mf1_hi = 0.0, 40.0
 
-    fig, axes = plt.subplots(1, 2, figsize=(11.6, 5.1))
+    fig, axes = plt.subplots(1, 2, figsize=(11.6, 4.9))
 
     # Panel (a): Wall-clock time per seed vs. Pooled & excl_SMSreg Accuracy
     ax0 = axes[0]
@@ -1223,7 +1227,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--mode",
         choices=("baseline", "extended", "fast", "all"),
         default="all",
-        help="Figure set to generate: baseline (docs/figures), extended (results/figures), fast (results/figures), or all (default).",
+        help="Figure set to generate under results/figures/: baseline, extended, fast, or all (default).",
     )
     return parser.parse_args(argv)
 

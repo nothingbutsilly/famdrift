@@ -79,3 +79,61 @@ Lookup table for all headline metrics in `FAMDrift`. See [results/README.md](../
 - **Headline matched-35 dedup gap:** `54.7622% - 26.4099%` = **`28.35` pts** (`12.95` pts from family-proportion shift [`54.76 -> 41.81`], `+2.29` pts from date-grouped shuffling [`41.81 -> 44.10`], `-17.69` pts from the `time-ordered split effect` [`44.10 -> 26.41`]; net `12.95 - 2.29 + 17.69 = 28.35`).
 - **`ET500` vs. `ET18` `SMSreg` prediction count ([et18_vs_et500.csv](../results/tables/et18_vs_et500.csv) L2–L3, commit `d98b7b0`):** Out of `4,586` pooled `SMSreg` test rows, `ET18_all172` predicts **`1,262.2 ± 1,240.8`** (`1,729.7` predicted total) vs. `ET500_all172` **`912.7 ± 75.8`** (`1,619.8` predicted total) — a `14.5×` accuracy-SD and `16.4×` `SMSreg`-count-SD reduction.
 - **`'2/29/2008'` sensitivity matched-dedup gap ([feb29_2008_sensitivity.csv](../results/tables/feb29_2008_sensitivity.csv) L7–L8, commit `ef52bca`):** `54.4651% - 26.6740%` = **`27.79` pts** (vs. **`28.35` pts** main).
+
+---
+
+## Fast-Track Results (10-seed, `benchmark.py --mode fast`)
+
+Generated on filtered KronoDroid (`38,434` samples, `67` families; seeds `42–51`; **`1,416.58 s` / `23.61 min`** total across all 5 regimes incl. `XGB_u_exact_b64`). Sources: [fast_metrics_summary.csv](../results/tables/fast_metrics_summary.csv), [fast_timing_log.csv](../results/tables/fast_timing_log.csv), [fast_vs_baseline_comparison.csv](../results/tables/fast_vs_baseline_comparison.csv), and [fast_speed_vs_accuracy.png](../results/figures/fast_speed_vs_accuracy.png).
+
+### Pooled Temporal (`POOLED_2017_2020`, `n=8,921`; `excl_SMSreg`, `n=4,335`)
+
+| Model | Baseline Ref | Pooled Acc (%) | Δ Acc | Macro-F1 (%) | Δ MF1 | Excl. `SMSreg` (%) | Δ Excl. | `s/seed` | Speedup |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `ET200_u_exact_172` | `ET18` | 29.10 | +1.03 | 23.22 | +1.65 | 41.05 | -0.33 | 2.64 | **68.83×** |
+| `ET200_u_p05_sel_mdi` | `ET18` | **29.95** | +1.88 | 23.27 | +1.71 | 40.88 | -0.49 | 3.94 | **46.14×** |
+| `ET200_u_tfidf` | `ET18` | 27.62 | -0.45 | 22.08 | +0.52 | **46.32** | **+4.95** | 3.01 | **60.37×** |
+| `RF200_u_p05_tfidf` | `RF100` | 27.35 | -2.05 | 22.83 | -0.81 | 45.50 | +1.39 | 2.87 | **63.35×** |
+| `KNN5_cos_perms_u` | `ET18` | 22.73 | -5.34 | 19.69 | -1.87 | 35.29 | -6.08 | **0.21** | **868.27×** |
+| `XGB_u_exact_b64` | `XGBoost` | 27.88 | **+2.23** | 23.17 | +0.30 | 36.45 | -3.34 | 18.48 | 9.83× |
+| **`FastDriftBlend`** | `RF100` | 27.61 | -1.79 | **26.17** | **+2.53** | 45.60 | +1.49 | 28.54¹ | **6.37×** |
+
+¹ *End-to-end member runtime sum (`temporal_le2016` baseline reference: `181.75 s/seed`; excl. `XGB`, fast suite = `12.67 s/seed` / **`14.35×`**).*
+
+### Other Regimes (10-seed Mean)
+
+| Regime / Slice | `n_test` | `ET200_u_exact_172` | `ET200_u_p05_sel_mdi` | `XGB_u_exact_b64` | `FastDriftBlend` |
+|---|---:|---:|---:|---:|---:|
+| `random_70_30` (`all_67_families`) | `11,531` | 85.16% (MF1 67.37%) | 85.13% (MF1 67.39%) | 84.80% (MF1 66.93%) | **85.37%** (MF1 **67.78%**) |
+| `dedup_random_70_30` (`all_66_families`) | `3,546` | 55.32% (MF1 40.58%) | 55.30% (MF1 40.45%) | **56.13%** (MF1 37.97%) | 55.96% (MF1 40.43%) |
+| `dedup_temporal_le2016` (`POOLED_2017_2020`) | `1,337` | 29.69% (MF1 8.34%) | 29.16% (MF1 8.13%) | 26.55% (MF1 7.10%) | **30.10%** (MF1 **8.43%**) |
+| `non_generic_63` (`POOLED_2017_2020`) | `5,843` | 89.05% (MF1 30.79%) | 88.86% (MF1 30.35%) | 82.01% (MF1 28.94%) | **89.39%** (MF1 29.83%) |
+| `non_generic_63` (`excl_SMSreg`) | `1,257` | 57.63% (MF1 29.59%) | 57.28% (MF1 29.13%) | 57.20% (MF1 29.95%) | **57.99%** (MF1 28.52%) |
+
+---
+
+## Extended-Track Results (Seed 42, `extended_models.py`)
+
+Single-seed (`--seeds 42`, `4,195.66 s` / `~70 min`) evaluation; between-seed `*_std` columns are `NaN`. Sources: [extended_metrics_summary.csv](../results/tables/extended_metrics_summary.csv), [extended_rejection_aut.csv](../results/tables/extended_rejection_aut.csv), [extended_model_comparison.png](../results/figures/extended_model_comparison.png), and [extended_calibration_rejection_aut.png](../results/figures/extended_calibration_rejection_aut.png).
+
+### Selected Temporal & Ablation Highlights (`POOLED_2017_2020`)
+
+| Model / Variant | Regime | Pooled Acc (%) | Macro-F1 (%) | Excl. `SMSreg` (%) | Notes |
+|---|---|---:|---:|---:|---|
+| **`ET500_invdup_veclbl_p05`** | `temporal_le2016` | **32.51** | 23.00 | **45.12** | Top-3 **82.23%**, Top-5 **86.03%** (vs. `15.85%`/`32.97%` prior); AUT `36.11%` eq-span / `32.51%` sample-wt (`38.90%` / `45.12%` excl. `SMSreg`) |
+| `ET500_recency` | `temporal_le2016` | 30.49 | 24.23 | 44.59 | Floored temporal recency weighting |
+| `XGBoost_invdup_veclbl_p10` | `temporal_le2016` | 25.55 | **26.64** | 31.90 | Highest pooled Macro-F1 in extended suite |
+| `RF500_tuned` | `dedup_temporal_le2016` / `non_generic_63` | **31.79** / **90.02** | 8.06 / 31.90 | — / 58.15 | Pooled `temporal_le2016`: `28.18%` (`41.57%` excl. `SMSreg`) |
+| `ET500_reg` | `dedup_temporal_le2016` / `non_generic_63` | 31.71 / 87.20 | 8.01 / 26.53 | — / 55.29 | Regularized `ExtraTrees(500)` |
+| `LightGBM_invdup_vec_p10` | `temporal_le2016` | 2.02 | 2.30 | 3.97 | Collapse: fractional weights starve `min_child_weight` |
+| `LightGBM_invdup_veclbl_p10` | `temporal_le2016` | 13.17 | 2.27 | 27.11 | Collapse: fractional weights starve `min_child_weight` |
+
+### Calibration (ECE) & Selective Prediction (AURC)
+
+- **ECE (`POOLED_2017_2020`, lower is better):**
+  - `ET500_all172`: `0.193` (Uncalibrated) → **`0.148`** (`OOF_Sigmoid_CV3`); `0.221` (`TemperatureScaling_2016`).
+  - `LightGBM_tuned`: `0.515` → **`0.144`** (`TemperatureScaling_2016`).
+  - `XGBoost_tuned`: `0.419` → **`0.110`** (`TemperatureScaling_2016`).
+- **Risk-Coverage / AURC (`ET500_all172`):**
+  - `POOLED_2017_2020`: `AURC` `0.550` (Uncalibrated) → **`0.518`** (`TemperatureScaling_2016`), reaching **`54.55%`** retained accuracy at `40.0%` coverage (vs. `29.51%` at `100%`).
+  - `POOLED_2017_2020_excl_SMSreg`: Uncalibrated `AURC = 0.401`, reaching **`64.32%`** retained accuracy at `40.7%` coverage (vs. `38.71%` at `100%`).
